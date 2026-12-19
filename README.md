@@ -1,4 +1,8 @@
 <!-- Made by Nordan -->
+<p align="center">
+  <img src="assets/Bielik.svg" alt="TaskCraft logo" width="128">
+</p>
+
 <h1 align="center">TaskCraft</h1>
 
 <p align="center">
@@ -38,5 +42,3 @@ Open saved macros on the same operating system you used to record them. Windows 
 ## License
 
 [MIT](LICENSE)
-
-Made by Nordan.
