@@ -1,7 +1,7 @@
 <!-- Made by Nordan -->
 # Contributing to TaskCraft
 
-Send changes as GitHub pull requests. TaskCraft builds for Windows and for Linux under X11 or Wayland. The packaging tool in `packaging/` builds the Linux archives.
+Send changes as GitHub pull requests. TaskCraft builds for Windows and for Linux under X11 or Wayland. See the [release checklist](docs/RELEASE-CHECKLIST.md) for Windows and Linux packaging instructions.
 
 You need a recent stable Rust toolchain, because the crate uses edition 2024. On Linux, the `midir` crate also needs the ALSA development headers and `pkg-config`. On Windows, use the MSVC toolchain with the Visual Studio build tools. `.cargo/config.toml` links the C runtime statically there, so the exe runs without `VCRUNTIME140.dll`.
 
@@ -37,6 +37,6 @@ Recording and playback on a real desktop are tested by hand. Describe in the pul
 
 Keep one change per pull request. If the change touches the `.taskcraft` format, say whether files saved by the previous code still open.
 
-TaskCraft runs offline, collects no telemetry and writes only the files the user saves. Say so in the pull request if a change would alter any of that.
+TaskCraft runs offline and collects no telemetry. It saves preferences locally. Document any new files or registry keys in the pull request and remove them on uninstall. Keep user macros and MIDI sets intact.
 
 Do not attach `.taskcraft` files with real typing to issues or pull requests. The file stores every keystroke in plain JSON. Record a short sample with test text instead. MIDI mappings also store keystrokes as plain text, so share them only with test keys.

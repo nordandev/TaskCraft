@@ -71,31 +71,41 @@ fn short(s: &str, max: usize) -> String {
 
 impl App {
     fn palette(&self) -> Palette {
-        if self.dark { GRAPHITE } else { PAPER }
+        if self.prefs.dark { GRAPHITE } else { PAPER }
     }
 
     fn control<'a>(
         &self,
         c: Control,
         label: &'a str,
-        hint: &'a str,
+        hint: &str,
         width: impl Into<Length>,
     ) -> Element<'a, Message> {
         let colors = self.palette();
         let enabled = self.enabled(c);
         let primary = matches!(c, Control::Record | Control::Stop);
+        if hint.len() > 7 {
+            let item = column![
+                text(label).font(BOLD).size(13),
+                text(hint.to_owned()).size(11)
+            ]
+            .align_x(Center);
+            return self.action_button(c, item.into(), width, true);
+        }
         let mut content = row![text(label).font(BOLD).size(14)].align_y(Center);
         if !hint.is_empty() {
-            content =
-                content
-                    .push(Space::new().width(Fill))
-                    .push(text(hint).size(12).font(MONO).color(if !enabled {
+            content = content.push(Space::new().width(Fill)).push(
+                text(hint.to_owned())
+                    .size(12)
+                    .font(MONO)
+                    .color(if !enabled {
                         colors.muted
                     } else if primary {
                         Color::WHITE
                     } else {
                         colors.dim
-                    }));
+                    }),
+            );
         }
         self.action_button(c, content.into(), width, !hint.is_empty())
     }
@@ -141,8 +151,11 @@ impl App {
         transport: bool,
     ) -> Element<'a, Message> {
         let colors = self.palette();
-        let focused = self.focus == Some(c);
-        let primary = (c == Control::Midi && self.pads.output.is_some())
+        let focused = self.tab_navigation && self.focus == Some(c);
+        let primary = matches!(c, Control::Apply)
+            || c == Control::Theme(self.prefs.dark)
+            || matches!(c, Control::Bind(b) if self.editor.as_ref().and_then(|e| e.capture) == Some(b))
+            || (c == Control::Midi && self.pads.output.is_some())
             || matches!(c, Control::Stop | Control::Discard | Control::Assign)
             || (c == Control::Learn && self.pads.pending.is_none())
             || (c == Control::Record && self.session.is_none());
@@ -212,11 +225,17 @@ impl App {
 pub fn view(app: &App) -> Element<'_, Message> {
     use Control::*;
     let colors = app.palette();
-    let toolbar = if app.dark {
+    let toolbar = if app.prefs.dark {
         &app.icons.dark
     } else {
         &app.icons.light
     };
+    if let Some(editor) = &app.editor {
+        return settings_panel(app, editor, toolbar);
+    }
+    let record = app.prefs.key(Binding::Record).to_string();
+    let play = app.prefs.key(Binding::Play).to_string();
+    let stop = app.prefs.key(Binding::Stop).to_string();
     let header = row![
         image(&app.icons.logo).width(32).height(32),
         text("TaskCraft").font(BOLD).size(19),
@@ -226,42 +245,32 @@ pub fn view(app: &App) -> Element<'_, Message> {
             Open,
             &toolbar.open,
             if app.pads.visible {
-                "Open MIDI set (Ctrl+O)"
+                "Open MIDI set"
             } else {
-                "Open macro (Ctrl+O)"
+                "Open macro"
             }
         ),
         app.icon_button(
             Save,
             &toolbar.save,
             if app.pads.visible {
-                "Save MIDI set (Ctrl+S)"
+                "Save MIDI set"
             } else {
-                "Save macro (Ctrl+S)"
+                "Save macro"
             }
         ),
         app.icon_button(
             Midi,
             &toolbar.midi,
             if app.pads.visible {
-                "Back to recorder (Esc)"
+                "Back to recorder"
+            } else if app.pads.output.is_some() {
+                "Manage MIDI pads"
             } else {
-                if app.pads.output.is_some() {
-                    "MIDI active. Manage pads"
-                } else {
-                    "MIDI pads"
-                }
+                "MIDI pads"
             }
         ),
-        app.icon_button(
-            Theme,
-            &toolbar.theme,
-            if app.dark {
-                "Switch to light mode"
-            } else {
-                "Switch to dark mode"
-            }
-        ),
+        app.icon_button(Settings, &toolbar.settings, "Settings"),
     ]
     .spacing(8)
     .align_y(Center);
@@ -272,9 +281,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let mut ms = tape.duration_ms;
     let mut count = tape.events.len();
     let mut hint = if app.shortcut_busy && !app.error {
-        "Global F9 is unavailable. Use Play in TaskCraft.".into()
+        format!("Global {play} is unavailable. Use Play in TaskCraft.")
     } else if app.notice.is_empty() {
-        "F8 records after 3 seconds. Avoid typing passwords.".to_owned()
+        format!("{record} records after 3 seconds. Avoid typing passwords.")
     } else {
         short(&app.notice, 94)
     };
@@ -289,20 +298,20 @@ pub fn view(app: &App) -> Element<'_, Message> {
             let time = 3u64.saturating_sub(s.started.elapsed().as_secs()).max(1);
             let mode = if s.recording { "Recording" } else { "Playback" };
             label = format!("{mode} in {time}…");
-            hint = "Switch to the target window. Press F10 to cancel.".into();
+            hint = format!("Switch to the target window. Press {stop} to cancel.");
             #[cfg(target_os = "linux")]
             if !s.recording && crate::platform::is_wayland() && !tape.absolute_pointer() {
-                hint = "Move the pointer to the start. F10 cancels.".into();
+                hint = format!("Move the pointer to the start. {stop} cancels.");
             }
         } else if s.recording {
             label = "Recording".into();
-            hint = "Press F10 to stop. Avoid typing passwords.".into();
+            hint = format!("Press {stop} to stop. Avoid typing passwords.");
         } else {
             label = pad.map_or_else(
                 || format!("Playing  /  Pass {}", p.pass.load(Relaxed)),
                 |b| format!("MIDI  {}", b.pad),
             );
-            hint = "Press F10 to stop playback in any window.".into();
+            hint = format!("Press {stop} to stop playback in any window.");
             fraction = ms as f32 / tape.duration_ms.max(1) as f32;
         }
     }
@@ -382,9 +391,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
         ..Default::default()
     });
     let transport = row![
-        app.control(Record, "Record", "F8", Fill),
-        app.control(Play, "Play", "F9", Fill),
-        app.control(Stop, "Stop", "F10", Fill),
+        app.control(Record, "Record", &record, Fill),
+        app.control(Play, "Play", &play, Fill),
+        app.control(Stop, "Stop", &stop, Fill),
     ]
     .spacing(8);
     let repeats = REPEATS[app.repeats];
@@ -454,6 +463,103 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .into()
 }
 
+fn settings_panel<'a>(
+    app: &'a App,
+    editor: &Editor,
+    toolbar: &icons::Toolbar,
+) -> Element<'a, Message> {
+    use Control::*;
+    let c = app.palette();
+    let mode = |dark, label: &'static str| {
+        let icons = if dark == app.prefs.dark {
+            &app.icons.dark
+        } else {
+            toolbar
+        };
+        let icon = if dark { &icons.moon } else { &icons.sun };
+        let glyph = image(icon.clone()).width(16).height(16);
+        let item = row![glyph, text(label).font(BOLD).size(13)]
+            .spacing(7)
+            .align_y(Center);
+        app.action_button(Theme(dark), item.into(), 84, false)
+    };
+    let field = |binding: Binding| {
+        let listening = editor.capture == Some(binding);
+        let value = if listening {
+            "Press keys".into()
+        } else {
+            app.prefs.key(binding).to_string()
+        };
+        row![
+            text(binding.label()).size(13),
+            Space::new().width(Fill),
+            app.action_button(
+                Bind(binding),
+                text(value).size(12).font(BOLD).into(),
+                116,
+                false
+            ),
+        ]
+        .width(Fill)
+        .align_y(Center)
+    };
+    let pair = |left, right| row![field(left), field(right)].spacing(26);
+    let hint = if !app.notice.is_empty() {
+        short(&app.notice, 56)
+    } else if editor.capture == Some(Binding::Back) {
+        "Press a shortcut or click the field to cancel.".into()
+    } else if editor.capture.is_some() {
+        "Press a shortcut. Esc cancels.".into()
+    } else {
+        String::new()
+    };
+    let body = column![
+        row![
+            image(&toolbar.settings).width(18).height(18),
+            text("Settings").font(BOLD).size(19),
+            Space::new().width(Fill),
+            mode(true, "Dark"),
+            mode(false, "Light"),
+        ]
+        .spacing(8)
+        .align_y(Center),
+        Space::new().height(1),
+        row![
+            text("Shortcuts").font(BOLD).size(14),
+            Space::new().width(Fill),
+            text("Select a shortcut to change it.")
+                .size(12)
+                .color(c.dim)
+        ]
+        .align_y(Center),
+        pair(Binding::Record, Binding::Open),
+        pair(Binding::Play, Binding::Save),
+        pair(Binding::Stop, Binding::Back),
+        text(hint)
+            .size(12)
+            .color(if app.error { c.error } else { c.dim }),
+        Space::new().height(Fill),
+        row![
+            app.control(Defaults, "Reset defaults", "", 136),
+            Space::new().width(Fill),
+            app.control(Cancel, "Cancel", "", 82),
+            app.control(Apply, "Save", "", 82)
+        ]
+        .spacing(8),
+    ]
+    .spacing(9);
+    container(body)
+        .padding(16)
+        .width(Fill)
+        .height(Fill)
+        .style(move |_| container::Style {
+            background: Some(c.base.into()),
+            text_color: Some(c.ink),
+            ..Default::default()
+        })
+        .into()
+}
+
 fn pad_panel(app: &App) -> Element<'_, Message> {
     use Control::*;
     let p = &app.pads;
@@ -484,7 +590,7 @@ fn pad_panel(app: &App) -> Element<'_, Message> {
     } else if app.tape.events.is_empty() {
         "Open or record a macro in the recorder to use Learn.".into()
     } else {
-        "Learn a pad, then press Esc to play from other apps.".into()
+        "Choose Done to play pads from other apps.".into()
     };
     let display = container(
         column![
@@ -555,7 +661,7 @@ fn pad_panel(app: &App) -> Element<'_, Message> {
                 .size(13)
                 .color(c.dim),
             Space::new().width(Fill),
-            app.control(Midi, "Done", "Esc", 104)
+            app.control(Midi, "Done", &app.prefs.key(Binding::Back).to_string(), 136)
         ]
         .align_y(Center),
         text(hint)

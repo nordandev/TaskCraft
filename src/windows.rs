@@ -1,5 +1,5 @@
 // Made by Nordan
-use crate::{Result, tape::Action};
+use crate::{Result, Shortcut, tape::Action};
 use std::{cell::RefCell, io, ptr::null_mut};
 use windows_sys::Win32::{
     Foundation::{LPARAM, LRESULT, WPARAM},
@@ -10,7 +10,9 @@ use windows_sys::Win32::{
 #[derive(Clone)]
 pub struct PadOutput;
 impl PadOutput {
-    pub fn prepare(_absolute: bool) -> Result<Self> { Ok(Self) }
+    pub fn prepare(_absolute: bool) -> Result<Self> {
+        Ok(Self)
+    }
 }
 
 pub struct PlayKey {
@@ -19,14 +21,23 @@ pub struct PlayKey {
 }
 
 impl PlayKey {
-    pub fn register(pressed: iced::futures::channel::oneshot::Sender<()>) -> Result<Self> {
+    pub fn register(
+        pressed: iced::futures::channel::oneshot::Sender<()>,
+        shortcut: Shortcut,
+    ) -> Result<Self> {
         let (ready, registration) = std::sync::mpsc::channel();
         let worker = std::thread::Builder::new().spawn(move || {
             // A thread hotkey needs a message queue independent of the Iced event loop.
             unsafe {
                 let mut msg = MSG::default();
                 PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE);
-                if RegisterHotKey(null_mut(), 1, MOD_NOREPEAT, VK_F9.into()) == 0 {
+                if RegisterHotKey(
+                    null_mut(),
+                    1,
+                    MOD_NOREPEAT | u32::from(shortcut.mods),
+                    shortcut.vk.into(),
+                ) == 0
+                {
                     return;
                 }
                 if ready.send(GetCurrentThreadId()).is_ok() {
@@ -73,10 +84,7 @@ unsafe extern "system" fn keyboard(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         // Windows passes a KBDLLHOOKSTRUCT for the duration of this callback.
         let k = unsafe { &*(l as *const KBDLLHOOKSTRUCT) };
-        if k.flags & LLKHF_INJECTED == 0
-            && (8..=254).contains(&k.vkCode)
-            && k.vkCode != VK_F10 as u32
-        {
+        if k.flags & LLKHF_INJECTED == 0 && (8..=254).contains(&k.vkCode) {
             QUEUE.with_borrow_mut(|q| {
                 q.push(Action::Key(
                     k.vkCode as u8,
@@ -123,18 +131,35 @@ unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 
 pub struct Device {
     hooks: [HHOOK; 2],
+    stop: Shortcut,
     screen: [i32; 4],
 }
 
 impl Device {
-    pub fn open(_recording: bool, _pads: Option<&PadOutput>, _absolute: bool) -> Result<Self> {
+    pub fn stop_code(&self) -> u8 {
+        self.stop.vk
+    }
+
+    pub fn open(
+        _recording: bool,
+        _pads: Option<&PadOutput>,
+        _absolute: bool,
+        stop: Shortcut,
+    ) -> Result<Self> {
         // Both the hotkey and the hooks belong to this session's worker thread.
         unsafe {
-            if RegisterHotKey(null_mut(), 1, MOD_NOREPEAT, VK_F10.into()) == 0 {
-                return Err("F10 is in use. Free the stop shortcut and try again.".into());
+            if RegisterHotKey(
+                null_mut(),
+                1,
+                MOD_NOREPEAT | u32::from(stop.mods),
+                stop.vk.into(),
+            ) == 0
+            {
+                return Err(format!("{stop} is in use. Change Stop in Settings.").into());
             }
             Ok(Self {
                 hooks: [null_mut(); 2],
+                stop,
                 screen: [
                     SM_XVIRTUALSCREEN,
                     SM_YVIRTUALSCREEN,
@@ -174,7 +199,7 @@ impl Device {
                     return Ok(true);
                 }
             }
-            if GetAsyncKeyState(VK_F10.into()) < 0 {
+            if self.stop.mods == 0 && GetAsyncKeyState(self.stop.vk.into()) < 0 {
                 return Ok(true);
             }
         }
@@ -186,8 +211,8 @@ impl Device {
         let mut input = INPUT::default();
         match action {
             Action::Key(key, extended, down) => {
-                if key == VK_F10 as u8 {
-                    return Err("F10 is reserved for Stop.".into());
+                if key == self.stop.vk && self.stop.mods == 0 {
+                    return Err(format!("{} is reserved for Stop.", self.stop).into());
                 }
                 input.r#type = INPUT_KEYBOARD;
                 input.Anonymous.ki = KEYBDINPUT {
@@ -243,7 +268,9 @@ impl Device {
                             MOUSEEVENTF_WHEEL
                         }
                     }
-                    Action::Relative(..) | Action::Absolute(..) => return Err("This macro needs Wayland.".into()),
+                    Action::Relative(..) | Action::Absolute(..) => {
+                        return Err("This macro needs Wayland.".into());
+                    }
                     Action::Key(..) => unreachable!(),
                 };
                 input.r#type = INPUT_MOUSE;

@@ -1,6 +1,6 @@
 // Made by Nordan
 use crate::{
-    Result,
+    Result, Shortcut,
     platform::{Device, PadOutput},
     tape::{Action, MAX_EVENTS, MAX_MS, Tape},
 };
@@ -16,6 +16,7 @@ use std::{
 #[derive(Default)]
 pub struct Progress {
     pub stop: AtomicBool,
+    pub stop_click: AtomicBool,
     pub ready: AtomicBool,
     pub elapsed: AtomicU32,
     pub count: AtomicU32,
@@ -46,12 +47,12 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn start(job: Job) -> Self {
+    pub fn start(job: Job, stop: Shortcut) -> Self {
         let started = Instant::now();
         let recording = matches!(job, Job::Record);
         let progress = Arc::<Progress>::default();
         let state = progress.clone();
-        let worker = thread::spawn(move || run(job, &state).map_err(|e| e.to_string()));
+        let worker = thread::spawn(move || run(job, &state, stop).map_err(|e| e.to_string()));
         Self {
             started,
             recording,
@@ -61,14 +62,27 @@ impl Session {
     }
 }
 
-fn run(job: Job, state: &Progress) -> Result<Outcome> {
+fn run(job: Job, state: &Progress, shortcut: Shortcut) -> Result<Outcome> {
     let pads = match &job {
         Job::Play { pads, .. } => pads.as_ref(),
         Job::Record => None,
     };
     let instant = pads.is_some();
     let absolute = matches!(&job, Job::Play { tape, .. } if !instant && tape.absolute_pointer());
-    let mut device = Device::open(matches!(job, Job::Record), pads, absolute)?;
+    let mut device = Device::open(matches!(job, Job::Record), pads, absolute, shortcut)?;
+    let stop_code = device.stop_code();
+    if let Job::Play { tape, .. } = &job {
+        let mut held = crate::settings::ModifiersDown::default();
+        for &(_, action) in &tape.events {
+            if let Action::Key(code, _, down) = action {
+                held.update(code, down);
+                if down && code == stop_code && (shortcut.mods == 0 || shortcut.mods == held.mask())
+                {
+                    return Err(format!("Macro uses {shortcut}. Change Stop in Settings.").into());
+                }
+            }
+        }
+    }
     let mut pending = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(3);
     while !instant && Instant::now() < deadline {
@@ -96,11 +110,20 @@ fn run(job: Job, state: &Progress) -> Result<Outcome> {
                 state.elapsed.store(ms, Relaxed);
                 state.count.store(tape.events.len() as u32, Relaxed);
                 let limit = ms >= MAX_MS || tape.events.len() == MAX_EVENTS;
-                if state.stop.load(Relaxed) {
+                let stopping = state.stop.load(std::sync::atomic::Ordering::Acquire);
+                if state.stop_click.load(Relaxed) {
                     trim_stop_click(&mut tape);
-                    return Ok(Outcome::Recorded(tape, limit));
+                } else if stop || stopping {
+                    // A shortcut can span multiple polls. Drop its trailing modifier presses.
+                    while let Some(&(_, Action::Key(code, _, true))) = tape.events.last() {
+                        if code != stop_code && shortcut.mods & crate::settings::modifier(code) == 0
+                        {
+                            break;
+                        }
+                        tape.events.pop();
+                    }
                 }
-                if stop || limit {
+                if stop || stopping || limit {
                     return Ok(Outcome::Recorded(tape, limit));
                 }
                 thread::sleep(Duration::from_millis(2));

@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Made by Nordan -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="TaskCraft" Language="1033" Version="$(var.Version)" Manufacturer="Nordan"
+           UpgradeCode="4A9DBA8D-02DF-4C54-8141-B795D86219E3">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"
+             Platform="$(var.Platform)" Description="TaskCraft $(var.Version)" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of TaskCraft is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="TaskCraft.ico" SourceFile="$(var.Work)\taskcraft.ico" />
+    <Property Id="ARPPRODUCTICON" Value="TaskCraft.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="$(var.ProjectUrl)" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
+    <Property Id="TCLAUNCH" Secure="yes" />
+    <Property Id="TCUILEVEL" Secure="yes" />
+    <Property Id="TCBUNDLEKEY" Secure="yes" />
+    <Property Id="LEGACYINSTALL">
+      <RegistrySearch Id="LegacyInstall" Root="HKCU" Type="raw"
+          Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Nordan.TaskCraft" Name="UninstallString" />
+    </Property>
+    <Condition Message="Uninstall the previous TaskCraft installation in Windows Settings first. Your saved macros will stay in place.">
+      Installed OR NOT LEGACYINSTALL
+    </Condition>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="INSTALLFOLDER" Name="TaskCraft" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+    </Directory>
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="Application" Guid="AF4571CA-DE15-46F9-BD28-DD8CC471A664" Win64="yes">
+        <RegistryValue Root="HKCU" Key="Software\Nordan.TaskCraft" Name="Version"
+                       Value="$(var.Version)" Type="string" KeyPath="yes" />
+        <File Id="TaskCraftExe" Source="$(var.Binary)" Name="TaskCraft.exe">
+          <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="TaskCraft"
+                    Description="Record and play mouse and keyboard macros"
+                    WorkingDirectory="INSTALLFOLDER" Advertise="no" />
+        </File>
+        <File Id="License" Source="$(var.Root)\LICENSE" />
+        <File Id="Notices" Source="$(var.Notices)" />
+        <RemoveFolder Id="RemoveAppFolder" On="uninstall" />
+        <RemoveFile Id="RemovePreferences" Property="PreferencesFolder" Name="dev.nordan.TaskCraft.json" On="uninstall" />
+      </Component>
+    </DirectoryRef>
+    <!-- Burn hides the MSI. Give Windows Search the path of the visible entry. -->
+    <DirectoryRef Id="TARGETDIR">
+      <Component Id="BundleLocation" Guid="85A6BBDC-4860-40D1-B55B-8C62225B6719" Win64="no">
+        <Condition>TCBUNDLEKEY</Condition>
+        <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[TCBUNDLEKEY]"
+                       Name="InstallLocation" Value="[INSTALLFOLDER]" Type="string" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+    <Feature Id="Complete" Title="TaskCraft" Level="1">
+      <ComponentRef Id="Application" />
+      <ComponentRef Id="BundleLocation" />
+    </Feature>
+    <!-- Keep preferences during a major upgrade. Never remove user recordings or MIDI sets. -->
+    <SetProperty Id="PreferencesFolder" Value="[LocalAppDataFolder]" Before="RemoveFiles" Sequence="execute">
+      REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE
+    </SetProperty>
+    <Property Id="WixShellExecTarget" Value="[#TaskCraftExe]" />
+    <CustomAction Id="LaunchApplication" BinaryKey="WixCA" DllEntry="WixShellExec" Impersonate="yes" />
+    <InstallExecuteSequence>
+      <Custom Action="LaunchApplication" After="InstallFinalize">
+        TCLAUNCH = "1" AND TCUILEVEL = "4" AND NOT REMOVE
+      </Custom>
+    </InstallExecuteSequence>
+    <UI>
+      <UIRef Id="WixUI_Minimal" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApplication">
+        WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed
+      </Publish>
+    </UI>
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.Work)\license.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.Work)\banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.Work)\dialog.bmp" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch TaskCraft" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+  </Product>
+</Wix>

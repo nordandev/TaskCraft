@@ -11,10 +11,10 @@
 
 <p align="center">
   <a href="https://rust-lang.org/"><img alt="Rust" src="https://img.shields.io/badge/Rust-b7410e?style=flat-square&logo=rust&logoColor=white"></a>
-  <a href="#platforms"><img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-2f7bf5?style=flat-square"></a>
+  <a href="#windows"><img alt="Windows x64 and ARM64" src="https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-2f7bf5?style=flat-square"></a>
   <a href="#platforms"><img alt="Linux X11 and Wayland" src="https://img.shields.io/badge/Linux-X11%20%7C%20Wayland-2f7bf5?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square"></a>
-  <a href="https://github.com/nordandev/TaskCraft/releases/tag/0.1.0"><img alt="TaskCraft 0.1.0" src="https://img.shields.io/badge/release-0.1.0-007ec6?style=flat-square"></a>
+  <a href="https://github.com/nordandev/TaskCraft/releases/tag/0.1.1"><img alt="TaskCraft 0.1.1" src="https://img.shields.io/badge/release-0.1.1-007ec6?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -52,13 +52,19 @@
 
 ## Installation
 
-Download [TaskCraft 0.1.0](https://github.com/nordandev/TaskCraft/releases/tag/0.1.0). The packages are for 64-bit Intel and AMD processors. You can compare your download with `SHA256SUMS.txt` on the release page.
+Download [TaskCraft 0.1.1](https://github.com/nordandev/TaskCraft/releases/tag/0.1.1). You can check your download against `SHA256SUMS.txt` on the release page.
 
 ### Windows
 
-1. Extract `TaskCraft-0.1.0-windows-x64.zip`.
-2. Run `taskcraft.exe` from the extracted folder. For a Start menu shortcut, open PowerShell in that folder and run `.\taskcraft.exe --install`.
-3. To uninstall, close TaskCraft and remove it from Settings > Apps > Installed apps.
+Choose x64 for Intel or AMD processors and ARM64 for Windows on Arm. If you installed 0.1.0, close TaskCraft and uninstall it from Settings > Apps > Installed apps before running the new installer. If you ran 0.1.0 directly from the extracted ZIP, you can skip that step.
+
+| Download | x64 | ARM64 |
+| :--- | :--- | :--- |
+| Setup wizard | [Setup EXE](https://github.com/nordandev/TaskCraft/releases/download/0.1.1/TaskCraft-0.1.1-x64-setup.exe) | [Setup EXE](https://github.com/nordandev/TaskCraft/releases/download/0.1.1/TaskCraft-0.1.1-arm64-setup.exe) |
+| Windows Installer | [MSI](https://github.com/nordandev/TaskCraft/releases/download/0.1.1/TaskCraft-0.1.1-x64.msi) | [MSI](https://github.com/nordandev/TaskCraft/releases/download/0.1.1/TaskCraft-0.1.1-arm64.msi) |
+| Run without installing | [Portable EXE](https://github.com/nordandev/TaskCraft/releases/download/0.1.1/TaskCraft-0.1.1-x64-portable.exe) | [Portable EXE](https://github.com/nordandev/TaskCraft/releases/download/0.1.1/TaskCraft-0.1.1-arm64-portable.exe) |
+
+Use either Setup or MSI. Both install TaskCraft for your Windows account. Open Start and type `TaskCraft` to launch it. To uninstall, close TaskCraft and remove it from Settings > Apps > Installed apps. This removes your preferences and keeps your saved macros and MIDI sets.
 
 ### Linux
 
@@ -67,20 +73,20 @@ TaskCraft uses ALSA for MIDI and the desktop portal for file dialogs. On Arch Li
 To run the AppImage, open a terminal in the download folder.
 
 ```sh
-chmod +x TaskCraft-0.1.0-linux-x86_64.AppImage
-./TaskCraft-0.1.0-linux-x86_64.AppImage
+chmod +x TaskCraft-0.1.1-linux-x86_64.AppImage
+./TaskCraft-0.1.1-linux-x86_64.AppImage
 ```
 
 If your system cannot mount an AppImage, use the archive. Extract it into an empty folder.
 
 ```sh
-tar -xzf TaskCraft-0.1.0-linux-x86_64.tar.gz
+tar -xzf TaskCraft-0.1.1-linux-x86_64.tar.gz
 ./taskcraft
 ```
 
 For a launcher entry, close TaskCraft and run `./taskcraft --install` from the extracted folder. To remove the installed copy, its launcher and icon, close TaskCraft and run `~/.local/bin/taskcraft --uninstall`.
 
-Both installers work for your account. Uninstalling keeps your original download and any macros or MIDI sets you saved. To remove a portable copy, delete the AppImage or the extracted files.
+Uninstalling keeps your original download and any macros or MIDI sets you saved. For a portable copy, run the executable with `--purge-data` to clear preferences before deleting the executable or extracted files.
 
 ## Importing macros
 
@@ -94,19 +100,24 @@ Press `Ctrl+O` in the recorder and choose a file. Press `Ctrl+S` to save a conve
 
 TaskCraft reads commands as data. It never runs a script or registers its original hotkey. Loops, variables, program launches and other unsupported commands can prevent import. Save text files as UTF-8 or UTF-16 LE with a byte order mark. Text input assumes a US keyboard layout. Explicit delays carry over. Application-specific typing speeds do not.
 
-Mouse positions are screen coordinates. On Wayland, import keyboard actions and clicks at the current pointer position only. Use Windows or X11 for recordings with screen coordinates. `F10` is reserved for Stop. Files can contain up to 120,000 events and one hour of actions, with a file size limit of 16 MiB.
+Mouse positions are screen coordinates. On Wayland, import keyboard actions and clicks at the current pointer position only. Use Windows or X11 for recordings with screen coordinates. If a macro uses your Stop shortcut, change that shortcut in Settings first. Files can contain up to 120,000 events and one hour of actions, with a file size limit of 16 MiB.
 
 ## Shortcuts
 
-| Key | Where it works | Action |
+Click the gear to open Settings. Choose Dark or Light, click a shortcut and press the new keys. Save keeps your changes. Reset defaults restores the original theme and shortcuts when you save.
+
+| Default key | Where it works | Action |
 | :--- | :--- | :--- |
 | `F8` | TaskCraft window | Start recording after three seconds |
 | `F9` | Any window | Start playback after three seconds if a macro is ready |
 | `F10` | Any window | Stop recording or playback, or cancel the countdown |
-| `Ctrl+O` | TaskCraft window | Open a macro |
-| `Ctrl+S` | TaskCraft window | Save a macro |
+| `Ctrl+O` | TaskCraft window | Open a macro or MIDI set |
+| `Ctrl+S` | TaskCraft window | Save a macro or MIDI set |
+| `Esc` | Settings or MIDI panel | Cancel changes in Settings or leave the MIDI panel |
 
-Press `F9` directly in the target window. If another program has claimed `F9`, click Play in TaskCraft and switch windows during the countdown.
+For Play and Stop, use a function key or hold Ctrl or Alt with a letter or digit. Windows reserves F12 for debugging. If another program uses your Play shortcut, choose a different one or click Play and switch windows during the countdown.
+
+Use Tab or Shift+Tab to move between controls and Enter or Space to activate one. A mouse click hides the focus ring.
 
 ## MIDI pads
 
@@ -134,11 +145,13 @@ TaskCraft uses the Wayland window backend when a Wayland display is available. I
 - Recording and global shortcuts need read access to a keyboard under `/dev/input/`. Mouse recording also needs read access to the mouse event device.
 - Playback needs read and write access to `/dev/uinput`. TaskCraft leaves device permissions unchanged. Run it as your regular user.
 - Put the pointer at the original starting position before pressing `F9`. Most mice report relative movement. Pointer acceleration can change where the cursor lands. Virtual mice that report absolute coordinates use a separate event format. Touchpad gestures are unsupported.
-- The focused app can also receive `F9` and `F10`. Stop recording before locking your screen or switching users.
+- The focused app can also receive your Play and Stop shortcuts. Choose keys that the app does not use. Stop recording before locking your screen or switching users.
 
 ## Privacy
 
 TaskCraft collects no telemetry and does not check for updates. Recordings stay in memory until you save them.
+
+TaskCraft stores your theme and shortcuts in `%LOCALAPPDATA%\dev.nordan.TaskCraft.json` on Windows and `$XDG_CONFIG_HOME/dev.nordan.TaskCraft.json` on Linux. If `XDG_CONFIG_HOME` is unset, it uses `~/.config`.
 
 Both `.taskcraft` and `.taskpads` files store keystrokes in plain JSON. Avoid typing passwords while recording. Only play files you trust. A macro can type commands and click buttons in the active window.
 

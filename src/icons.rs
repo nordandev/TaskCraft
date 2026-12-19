@@ -8,6 +8,7 @@ struct Variant {
     open: &'static [u8],
     midi: &'static [u8],
     save: &'static [u8],
+    settings: &'static [u8],
     sun: &'static [u8],
     moon: &'static [u8],
 }
@@ -21,6 +22,7 @@ macro_rules! variant {
             open: include_bytes!(concat!(env!("OUT_DIR"), "/open-", $small, ".rgba")),
             midi: include_bytes!(concat!(env!("OUT_DIR"), "/midi-", $small, ".rgba")),
             save: include_bytes!(concat!(env!("OUT_DIR"), "/save-", $small, ".rgba")),
+            settings: include_bytes!(concat!(env!("OUT_DIR"), "/settings-", $small, ".rgba")),
             sun: include_bytes!(concat!(env!("OUT_DIR"), "/sun-", $small, ".rgba")),
             moon: include_bytes!(concat!(env!("OUT_DIR"), "/moon-", $small, ".rgba")),
         }
@@ -52,13 +54,15 @@ pub struct Toolbar {
     pub open: Handle,
     pub save: Handle,
     pub midi: Handle,
-    pub theme: Handle,
+    pub settings: Handle,
+    pub sun: Handle,
+    pub moon: Handle,
 }
 
 impl Icons {
     pub fn new(scale: f32) -> Self {
         let v = variant(scale);
-        let toolbar = |color: [u8; 3], theme: &'static [u8]| {
+        let toolbar = |color: [u8; 3]| {
             let tinted = |source: &[u8]| {
                 let mut rgba = source.to_vec();
                 for pixel in rgba.as_chunks_mut::<4>().0 {
@@ -70,13 +74,15 @@ impl Icons {
                 open: tinted(v.open),
                 save: tinted(v.save),
                 midi: tinted(v.midi),
-                theme: Handle::from_rgba(v.size, v.size, theme),
+                settings: tinted(v.settings),
+                sun: tinted(v.sun),
+                moon: tinted(v.moon),
             }
         };
         Self {
             logo: Handle::from_rgba(v.size * 2, v.size * 2, v.logo),
-            dark: toolbar([245, 246, 248], v.sun),
-            light: toolbar([23, 28, 38], v.moon),
+            dark: toolbar([245, 246, 248]),
+            light: toolbar([23, 28, 38]),
         }
     }
 
@@ -98,7 +104,7 @@ fn icons_match_monitor_scale() {
         let pixels = (v.size * v.size) as usize;
         assert_eq!(v.logo.len(), pixels * 16);
         assert_eq!(v.caption.len(), pixels * 4);
-        for icon in [v.logo, v.caption, v.open, v.save, v.sun, v.moon] {
+        for icon in [v.logo, v.caption, v.open, v.save, v.settings, v.sun, v.moon] {
             assert_eq!(icon[3], 0);
             assert!(
                 icon.as_chunks::<4>()

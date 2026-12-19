@@ -1,0 +1,275 @@
+// Made by Nordan
+use crate::{Control, Result, tape};
+use iced::keyboard::{Key, Modifiers, key::Named};
+use serde::{Deserialize, Serialize};
+use std::{env, fmt, fs, path::PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Binding {
+    Record,
+    Play,
+    Stop,
+    Open,
+    Save,
+    Back,
+}
+
+impl Binding {
+    pub const ALL: [Self; 6] = [
+        Self::Record,
+        Self::Play,
+        Self::Stop,
+        Self::Open,
+        Self::Save,
+        Self::Back,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Record => "Record",
+            Self::Play => "Play",
+            Self::Stop => "Stop",
+            Self::Open => "Open",
+            Self::Save => "Save",
+            Self::Back => "Back",
+        }
+    }
+
+    pub fn action(self) -> Control {
+        match self {
+            Self::Record => Control::Record,
+            Self::Play => Control::Play,
+            Self::Stop => Control::Stop,
+            Self::Open => Control::Open,
+            Self::Save => Control::Save,
+            Self::Back => Control::Midi,
+        }
+    }
+}
+
+pub const ALT: u8 = 1;
+pub const CTRL: u8 = 2;
+pub const SHIFT: u8 = 4;
+const FN: [Named; 12] = [
+    Named::F1,
+    Named::F2,
+    Named::F3,
+    Named::F4,
+    Named::F5,
+    Named::F6,
+    Named::F7,
+    Named::F8,
+    Named::F9,
+    Named::F10,
+    Named::F11,
+    Named::F12,
+];
+
+// Store virtual key numbers so the same shortcut can be translated by each backend.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Shortcut {
+    pub vk: u8,
+    pub mods: u8,
+}
+
+impl Shortcut {
+    pub fn from_key(key: &Key, modifiers: Modifiers) -> Option<Self> {
+        if modifiers.logo() {
+            return None;
+        }
+        let vk = match key.as_ref() {
+            Key::Named(Named::Escape) => 27,
+            Key::Named(name) => 112 + FN.iter().position(|k| *k == name)? as u8,
+            Key::Character(s) if s.len() == 1 && s.as_bytes()[0].is_ascii_alphanumeric() => {
+                s.as_bytes()[0].to_ascii_uppercase()
+            }
+            _ => return None,
+        };
+        let mods = (u8::from(modifiers.alt()) * ALT)
+            | (u8::from(modifiers.control()) * CTRL)
+            | (u8::from(modifiers.shift()) * SHIFT);
+        Some(Self { vk, mods })
+    }
+    fn check(self, binding: Binding) -> Result<()> {
+        let function = (112..=123).contains(&self.vk);
+        if self.mods > 7 || self.mods.count_ones() > 2 {
+            return Err("Use up to two modifiers.".into());
+        }
+        if self.vk == 27 && self.mods == 0 && binding == Binding::Back {
+            return Ok(());
+        }
+        if !(function || self.vk.is_ascii_uppercase() || self.vk.is_ascii_digit()) {
+            return Err("Use a function key, letter or number.".into());
+        }
+        if !function
+            && self.mods & (CTRL | ALT) == 0
+            && matches!(binding, Binding::Play | Binding::Stop)
+        {
+            return Err("Use a function key or add Ctrl or Alt.".into());
+        }
+        if (self.vk == 115 && self.mods & ALT != 0) || (function && self.mods == (CTRL | ALT)) {
+            return Err("Choose a shortcut that the system does not use.".into());
+        }
+        if cfg!(windows) && self.vk == 123 && matches!(binding, Binding::Play | Binding::Stop) {
+            return Err("Windows reserves F12 for debugging.".into());
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for Shortcut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (flag, name) in [(CTRL, "Ctrl+"), (ALT, "Alt+"), (SHIFT, "Shift+")] {
+            if self.mods & flag != 0 {
+                f.write_str(name)?;
+            }
+        }
+        match self.vk {
+            27 => f.write_str("Esc"),
+            112..=123 => write!(f, "F{}", self.vk - 111),
+            key => write!(f, "{}", char::from(key)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preferences {
+    pub dark: bool,
+    keys: [Shortcut; 6],
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            dark: true,
+            keys: [
+                (119, 0),
+                (120, 0),
+                (121, 0),
+                (b'O', CTRL),
+                (b'S', CTRL),
+                (27, 0),
+            ]
+            .map(|(vk, mods)| Shortcut { vk, mods }),
+        }
+    }
+}
+
+impl Preferences {
+    pub fn key(self, binding: Binding) -> Shortcut {
+        self.keys[binding as usize]
+    }
+    pub fn find(self, key: Shortcut) -> Option<Binding> {
+        Binding::ALL.into_iter().find(|&b| self.key(b) == key)
+    }
+    pub fn assign(&mut self, binding: Binding, key: Shortcut) -> Result<()> {
+        key.check(binding)?;
+        if let Some(other) = self.find(key)
+            && other != binding
+        {
+            return Err(format!("{key} is assigned to {}.", other.label()).into());
+        }
+        self.keys[binding as usize] = key;
+        Ok(())
+    }
+    pub fn load() -> Result<Self> {
+        let path = path()?;
+        if !path.try_exists()? {
+            return Ok(Self::default());
+        }
+        if fs::metadata(&path)?.len() > 4096 {
+            return Err("Settings file too large.".into());
+        }
+        let mut prefs: Self = tape::load_json(&path)?;
+        for binding in Binding::ALL {
+            prefs.assign(binding, prefs.key(binding))?;
+        }
+        Ok(prefs)
+    }
+    pub fn save(&self) -> Result<()> {
+        if *self == Self::default() {
+            return clear();
+        }
+        let path = path()?;
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        tape::save_json(&path, self)
+    }
+}
+
+fn path() -> Result<PathBuf> {
+    #[cfg(windows)]
+    let dir = env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    #[cfg(target_os = "linux")]
+    let dir = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
+    Ok(dir
+        .filter(|d| d.is_absolute())
+        .ok_or("Missing settings directory.")?
+        .join("dev.nordan.TaskCraft.json"))
+}
+
+pub fn clear() -> Result<()> {
+    match fs::remove_file(path()?) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result.map_err(Into::into),
+    }
+}
+
+pub struct Editor {
+    pub original: Preferences,
+    pub capture: Option<Binding>,
+}
+
+pub fn modifier(code: u8) -> u8 {
+    #[cfg(windows)]
+    match code {
+        16 | 160 | 161 => SHIFT,
+        17 | 162 | 163 => CTRL,
+        18 | 164 | 165 => ALT,
+        _ => 0,
+    }
+    #[cfg(target_os = "linux")]
+    {
+        static WAYLAND: std::sync::LazyLock<bool> =
+            std::sync::LazyLock::new(crate::platform::is_wayland);
+        let raw = if *WAYLAND {
+            code
+        } else {
+            code.saturating_sub(8)
+        };
+        raw_modifier(raw)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn raw_modifier(code: u8) -> u8 {
+    match code {
+        42 | 54 => SHIFT,
+        29 | 97 => CTRL,
+        56 | 100 => ALT,
+        _ => 0,
+    }
+}
+
+#[derive(Default)]
+pub struct ModifiersDown(Vec<(u8, u8)>);
+
+impl ModifiersDown {
+    pub fn update(&mut self, code: u8, down: bool) {
+        let flag = modifier(code);
+        if flag != 0 {
+            self.0.retain(|(c, _)| *c != code);
+            if down {
+                self.0.push((code, flag));
+            }
+        }
+    }
+    pub fn mask(&self) -> u8 {
+        self.0.iter().fold(0, |mask, (_, flag)| mask | flag)
+    }
+}

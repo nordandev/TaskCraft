@@ -6,7 +6,10 @@ fn open(name: &str, data: &[u8]) -> Result<Tape> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join(name);
     fs::write(&path, data)?;
-    Tape::open(&path)
+    Tape::open(
+        &path,
+        crate::Preferences::default().key(crate::Binding::Stop),
+    )
 }
 
 fn rec(rows: &[[u32; 4]]) -> Vec<u8> {
@@ -149,12 +152,24 @@ fn save_preserves_the_original() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("demo.ahk");
     fs::write(&path, "Send a").unwrap();
-    let tape = Tape::open(&path).unwrap();
+    let tape = Tape::open(
+        &path,
+        crate::Preferences::default().key(crate::Binding::Stop),
+    )
+    .unwrap();
     assert!(tape.save(&path).is_err());
     assert_eq!(fs::read_to_string(path).unwrap(), "Send a");
     let native = dir.path().join("demo.taskcraft");
     tape.save(&native).unwrap();
-    assert_eq!(Tape::open(&native).unwrap().events, tape.events);
+    assert_eq!(
+        Tape::open(
+            &native,
+            crate::Preferences::default().key(crate::Binding::Stop)
+        )
+        .unwrap()
+        .events,
+        tape.events
+    );
 }
 
 #[test]

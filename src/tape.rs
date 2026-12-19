@@ -87,7 +87,7 @@ impl Tape {
                 Action::Button(1..=5, _) => (),
                 Action::Move(..) | Action::Key(8..=254, _, _) if !wayland => (),
                 Action::Relative(..) | Action::Absolute(..) if wayland => (),
-                Action::Key(k @ 1..=255, false, _) if wayland && k != 68 => (),
+                Action::Key(1..=255, false, _) if wayland => (),
                 Action::Scroll(delta, _) if valid_scroll(delta, wayland) => (),
                 _ => return Err("Invalid input event.".into()),
             }
@@ -95,9 +95,9 @@ impl Tape {
         Ok(())
     }
 
-    pub fn open(path: &Path) -> Result<Self> {
+    pub fn open(path: &Path, stop: crate::Shortcut) -> Result<Self> {
         let tape = match crate::import::format(path) {
-            Some(format) => crate::import::parse(format, &read_bytes(path)?)?,
+            Some(format) => crate::import::parse(format, &read_bytes(path)?, stop)?,
             None => load_json(path)?,
         };
         tape.validate()?;
@@ -168,7 +168,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("test.taskcraft");
         tape.save(&path).unwrap();
-        let loaded = Tape::open(&path).unwrap();
+        let loaded = Tape::open(
+            &path,
+            crate::Preferences::default().key(crate::Binding::Stop),
+        )
+        .unwrap();
         assert_eq!(loaded.events, tape.events);
         assert_eq!(loaded.duration_ms, 25);
     }
@@ -187,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn wayland_uses_relative_motion_and_reserves_f10() {
+    fn wayland_uses_relative_motion_and_raw_keys() {
         let mut tape = sample();
         tape.platform = "linux-wayland".into();
         tape.events[0].1 = Action::Relative(-1, 2);
@@ -196,7 +200,7 @@ mod tests {
         assert!(tape.validate_for("windows").is_err());
         for bad in [
             Action::Move(3, 5),
-            Action::Key(68, false, true),
+            Action::Key(0, false, true),
             Action::Key(30, true, true),
             Action::Scroll(1, false),
         ] {

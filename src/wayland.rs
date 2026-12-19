@@ -1,8 +1,9 @@
 // Made by Nordan
 use crate::{
-    Result,
+    Result, Shortcut,
+    settings::ModifiersDown,
     tape::Action,
-    wayland_input::{BUTTONS, Frame, STOP},
+    wayland_input::{BUTTONS, Frame},
 };
 use evdev::{
     AbsInfo, AbsoluteAxisCode as Abs, AttributeSet, EventType, InputEvent, KeyCode,
@@ -28,7 +29,7 @@ const POINTER: &str = "TaskCraft Absolute Pointer";
 const MOUSE: &str = "TaskCraft Mouse";
 
 // EVIOCSMASK applies only to our descriptor. Outside Record, let the kernel
-// deliver just the requested shortcut, including on keyboards with MSC_SCAN.
+// deliver only the shortcut key and its modifiers, without MSC_SCAN events.
 #[repr(C)]
 struct InputMask {
     kind: u32,
@@ -38,10 +39,12 @@ struct InputMask {
 
 nix::ioctl_write_ptr!(set_mask, b'E', 0x93, InputMask);
 
-fn allow_only(file: &fs::File, kind: u16, code: u16) -> Result<()> {
+fn allow_only(file: &fs::File, kind: u16, codes: &[u16]) -> Result<()> {
     let mut bits = [0usize; 128 / usize::BITS as usize];
     let width = usize::BITS as usize;
-    bits[code as usize / width] |= 1 << (code as usize % width);
+    for &code in codes {
+        bits[code as usize / width] |= 1 << (code as usize % width);
+    }
     let mask = InputMask {
         kind: kind.into(),
         size: size_of_val(&bits) as u32,
@@ -55,6 +58,7 @@ fn allow_only(file: &fs::File, kind: u16, code: u16) -> Result<()> {
 struct Source {
     device: RawDevice,
     frame: Frame,
+    modifiers: ModifiersDown,
     pointer: Option<Pointer>,
 }
 
@@ -107,7 +111,33 @@ impl Pointer {
     }
 }
 
-fn sources(shortcut: Option<KeyCode>) -> Result<Vec<Source>> {
+#[derive(Clone, Copy)]
+struct Hotkey {
+    key: KeyCode,
+    mods: u8,
+}
+
+impl Hotkey {
+    fn new(binding: Shortcut) -> Result<Self> {
+        let code = crate::import::evdev(binding.vk).ok_or("Unsupported Wayland shortcut.")?;
+        Ok(Self {
+            key: KeyCode(u16::from(code)),
+            mods: binding.mods,
+        })
+    }
+
+    fn pressed(self, held: &mut ModifiersDown, e: InputEvent) -> bool {
+        if e.event_type() != EventType::KEY || e.value() == 2 {
+            return false;
+        }
+        if let Ok(code) = u8::try_from(e.code()) {
+            held.update(code, e.value() == 1);
+        }
+        e.code() == self.key.0 && e.value() == 1 && self.mods == held.mask()
+    }
+}
+
+fn sources(shortcut: Hotkey, recording: bool) -> Result<Vec<Source>> {
     let mut inputs = vec![];
     let mut has_keyboard = false;
     let entries = fs::read_dir("/dev/input").map_err(|_| "Wayland needs access to /dev/input.")?;
@@ -122,9 +152,13 @@ fn sources(shortcut: Option<KeyCode>) -> Result<Vec<Source>> {
         else {
             continue;
         };
-        if let Some(key) = shortcut {
-            allow_only(&file, EventType::KEY.0, key.0)?;
-            allow_only(&file, 0, EventType::KEY.0)?;
+        if !recording {
+            allow_only(
+                &file,
+                EventType::KEY.0,
+                &[shortcut.key.0, 29, 97, 42, 54, 56, 100],
+            )?;
+            allow_only(&file, 0, &[EventType::KEY.0])?;
         }
         let Ok(device) = RawDevice::from_fd(file.into()) else {
             continue;
@@ -135,12 +169,12 @@ fn sources(shortcut: Option<KeyCode>) -> Result<Vec<Source>> {
         let Some(keys) = device.supported_keys() else {
             continue;
         };
-        let keyboard = keys.contains(shortcut.unwrap_or(KeyCode::KEY_F10));
+        let keyboard = keys.contains(shortcut.key);
         let mouse = keys.contains(KeyCode::BTN_LEFT)
             && device
                 .supported_relative_axes()
                 .is_some_and(|a| a.contains(Axis::REL_X) && a.contains(Axis::REL_Y));
-        let absolute = shortcut.is_none()
+        let absolute = recording
             && !mouse
             && keys.contains(KeyCode::BTN_LEFT)
             && !keys.contains(KeyCode::BTN_TOOL_FINGER)
@@ -148,9 +182,16 @@ fn sources(shortcut: Option<KeyCode>) -> Result<Vec<Source>> {
             && device
                 .supported_absolute_axes()
                 .is_some_and(|axes| axes.contains(Abs::ABS_X) && axes.contains(Abs::ABS_Y));
-        if keyboard || absolute || (shortcut.is_none() && mouse) {
+        if keyboard || absolute || (recording && mouse) {
             has_keyboard |= keyboard;
+            let mut modifiers = ModifiersDown::default();
+            if keyboard && let Ok(state) = device.get_key_state() {
+                for key in [29, 97, 42, 54, 56, 100] {
+                    modifiers.update(key, state.contains(KeyCode(key.into())));
+                }
+            }
             inputs.push(Source {
+                modifiers,
                 pointer: absolute.then(|| Pointer::open(&device)).transpose()?,
                 device,
                 frame: Frame::default(),
@@ -163,13 +204,11 @@ fn sources(shortcut: Option<KeyCode>) -> Result<Vec<Source>> {
     Ok(inputs)
 }
 
-fn shortcut_pressed(inputs: &mut [Source], key: KeyCode) -> Result<bool> {
+fn shortcut_pressed(inputs: &mut [Source], shortcut: Hotkey) -> Result<bool> {
     for input in inputs {
         match input.device.fetch_events() {
             Ok(mut events) => {
-                if events.any(|e| {
-                    e.event_type() == EventType::KEY && e.code() == key.0 && e.value() == 1
-                }) {
+                if events.any(|e| shortcut.pressed(&mut input.modifiers, e)) {
                     return Ok(true);
                 }
             }
@@ -186,8 +225,9 @@ pub struct PlayKey {
 }
 
 impl PlayKey {
-    pub fn register(pressed: Sender<()>) -> Result<Self> {
-        let mut inputs = sources(Some(KeyCode::KEY_F9))?;
+    pub fn register(pressed: Sender<()>, binding: Shortcut) -> Result<Self> {
+        let shortcut = Hotkey::new(binding)?;
+        let mut inputs = sources(shortcut, false)?;
         let (cancel, wake) = UnixStream::pair()?;
         let worker = thread::Builder::new().spawn(move || {
             loop {
@@ -203,7 +243,7 @@ impl PlayKey {
                     Ok(_) if fds[0].any().unwrap_or(true) => break,
                     Ok(_) => (),
                 }
-                match shortcut_pressed(&mut inputs, KeyCode::KEY_F9) {
+                match shortcut_pressed(&mut inputs, shortcut) {
                     Ok(true) => {
                         let _ = pressed.send(());
                         break;
@@ -230,14 +270,25 @@ impl Drop for PlayKey {
 }
 
 pub struct Device {
+    stop: Hotkey,
     inputs: Vec<Source>,
     recording: bool,
     output: Option<SharedOutput>,
 }
 
 impl Device {
-    pub fn open(recording: bool, pads: Option<SharedOutput>, absolute: bool) -> Result<Self> {
-        let inputs = sources(Some(KeyCode::KEY_F10))?;
+    pub fn stop_code(&self) -> u8 {
+        self.stop.key.0 as u8
+    }
+
+    pub fn open(
+        recording: bool,
+        pads: Option<SharedOutput>,
+        absolute: bool,
+        binding: Shortcut,
+    ) -> Result<Self> {
+        let stop = Hotkey::new(binding)?;
+        let inputs = sources(stop, false)?;
         // Give the compositor the countdown to discover the virtual devices.
         let output = if recording {
             None
@@ -249,20 +300,21 @@ impl Device {
         };
         Ok(Self {
             inputs,
+            stop,
             recording: false,
             output,
         })
     }
 
     pub fn record(&mut self) -> Result<()> {
-        self.inputs = sources(None)?;
+        self.inputs = sources(self.stop, true)?;
         self.recording = true;
         Ok(())
     }
 
     pub fn poll(&mut self, out: &mut Vec<Action>) -> Result<bool> {
         if !self.recording {
-            return shortcut_pressed(&mut self.inputs, KeyCode::KEY_F10);
+            return shortcut_pressed(&mut self.inputs, self.stop);
         }
         for source in &mut self.inputs {
             let events = match source.device.fetch_events() {
@@ -274,12 +326,12 @@ impl Device {
                 if let Some(p) = &mut source.pointer {
                     p.input(e, out);
                 }
-                if source
-                    .frame
-                    .input(e.event_type().0, e.code(), e.value(), out)?
-                {
+                if self.stop.pressed(&mut source.modifiers, e) {
                     return Ok(true);
                 }
+                source
+                    .frame
+                    .input(e.event_type().0, e.code(), e.value(), out)?;
             }
         }
         Ok(false)
@@ -305,7 +357,7 @@ pub struct Output {
 
 impl Output {
     pub fn shared(absolute: bool) -> Result<SharedOutput> {
-        let keys: AttributeSet<_> = (1..=255).filter(|&k| k != STOP).map(KeyCode).collect();
+        let keys: AttributeSet<_> = (1..=255).map(KeyCode).collect();
         let buttons: AttributeSet<_> = BUTTONS.into_iter().map(KeyCode).collect();
         let axes: AttributeSet<_> = [Axis::REL_X, Axis::REL_Y, Axis::REL_WHEEL, Axis::REL_HWHEEL]
             .into_iter()
@@ -343,7 +395,7 @@ impl Output {
         let key = |code, down: bool| InputEvent::new(EventType::KEY.0, code, down.into());
         let rel = |axis: Axis, value| InputEvent::new(EventType::RELATIVE.0, axis.0, value);
         match action {
-            Action::Key(k, false, down) if k != 0 && u16::from(k) != STOP => {
+            Action::Key(k, false, down) if k != 0 => {
                 self.keyboard.emit(&[key(k.into(), down)])?;
             }
             Action::Absolute(x, y) => self

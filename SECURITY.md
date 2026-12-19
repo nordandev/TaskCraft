@@ -20,15 +20,15 @@ If the report needs a `.taskcraft` file, record one with test text only. The fil
 
 ## Versions
 
-Report issues against the latest release, currently 0.1.0. Include a small example with dummy input if the issue involves a macro file.
+Report issues against the [latest release](https://github.com/nordandev/TaskCraft/releases/latest). Include a small example with dummy input if the issue involves a macro file.
 
 ## Scope
 
 These count as vulnerabilities.
 
 - A `.taskcraft` file that makes TaskCraft do something other than replay the actions stored in it, such as reading or writing other files or crashing in a way an attacker can control.
-- Recording that keeps capturing input after you stop it with `F10` or the Stop button.
-- Playback that `F10` cannot stop.
+- Recording that keeps capturing input after you use the Stop shortcut or button.
+- Playback that the configured Stop shortcut cannot stop.
 - Keystrokes that end up anywhere other than memory or the file you save.
 
 A macro that types commands or clicks buttons when you play it is expected behaviour. The README warns about this and says to play only files you trust.

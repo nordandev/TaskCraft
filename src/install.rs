@@ -10,10 +10,15 @@ pub fn handle() -> bool {
         return false;
     };
     let installing = arg == "--install";
-    if !installing && arg != "--uninstall" {
+    let purge = arg == "--purge-data";
+    if !installing && !purge && arg != "--uninstall" {
         return false;
     }
-    match run(installing) {
+    match if purge {
+        crate::settings::clear()
+    } else {
+        run(installing)
+    } {
         Ok(()) => true,
         Err(e) => {
             #[cfg(windows)]
@@ -35,6 +40,7 @@ fn run(installing: bool) -> Result<()> {
         if target.is_symlink() || current.canonicalize()? != target.canonicalize()? {
             return Err("Run --uninstall from the installed copy of TaskCraft.".into());
         }
+        crate::settings::clear()?;
         return system::uninstall(&target);
     }
     let dir = target.parent().ok_or("Missing installation directory.")?;

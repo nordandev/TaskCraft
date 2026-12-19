@@ -8,6 +8,8 @@ mod install;
 #[cfg(test)]
 mod layout_test;
 mod midi;
+mod settings;
+use settings::{Binding, Editor, Preferences, Shortcut};
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod platform;
@@ -37,11 +39,11 @@ fn main() -> iced::Result {
     if install::handle() {
         return Ok(());
     }
-    iced::application(App::new, App::update, App::view)
+    iced::application(App::boot, App::update, App::view)
         .title(App::title)
         .subscription(App::subscription)
         .theme(|app: &App| {
-            if app.dark {
+            if app.prefs.dark {
                 iced::Theme::Dark
             } else {
                 iced::Theme::Light
@@ -75,7 +77,11 @@ enum Control {
     Undo,
     Open,
     Save,
-    Theme,
+    Settings,
+    Theme(bool),
+    Bind(Binding),
+    Defaults,
+    Apply,
     Record,
     Play,
     Stop,
@@ -91,6 +97,7 @@ enum Control {
 #[derive(Clone, Debug)]
 enum Message {
     Press(Control),
+    PointerPressed,
     Key(keyboard::Event),
     GlobalPlay(u64, bool),
     MidiHit(midi::Hit),
@@ -100,7 +107,8 @@ enum Message {
 }
 
 struct App {
-    dark: bool,
+    prefs: Preferences,
+    editor: Option<Editor>,
     pads: midi::Pads,
     playing_pad: Option<usize>,
     play_key: Option<platform::PlayKey>,
@@ -115,15 +123,29 @@ struct App {
     session: Option<Session>,
     confirm: Option<Control>,
     focus: Option<Control>,
+    tab_navigation: bool,
     notice: String,
     error: bool,
     closing: bool,
 }
 
 impl App {
+    fn boot() -> Self {
+        let mut app = Self::new();
+        match Preferences::load() {
+            Ok(prefs) => app.prefs = prefs,
+            Err(_) => {
+                app.notice = "Could not read settings. Using defaults.".into();
+                app.error = true;
+            }
+        }
+        app
+    }
+
     fn new() -> Self {
         Self {
-            dark: true,
+            prefs: Preferences::default(),
+            editor: None,
             pads: midi::Pads::default(),
             playing_pad: None,
             play_key: None,
@@ -138,6 +160,7 @@ impl App {
             session: None,
             confirm: None,
             focus: None,
+            tab_navigation: false,
             notice: String::new(),
             error: false,
             closing: false,
@@ -145,9 +168,10 @@ impl App {
     }
 
     fn title(&self) -> String {
+        let stop = self.prefs.key(Binding::Stop);
         match &self.session {
-            Some(s) if s.recording => "TaskCraft  |  Recording  |  F10 to stop".into(),
-            Some(_) => "TaskCraft  |  Playing  |  F10 to stop".into(),
+            Some(s) if s.recording => format!("TaskCraft  |  Recording  |  {stop} to stop"),
+            Some(_) => format!("TaskCraft  |  Playing  |  {stop} to stop"),
             None => "TaskCraft".into(),
         }
     }
@@ -156,6 +180,10 @@ impl App {
         let mut subs = vec![
             keyboard::listen().map(Message::Key),
             iced::event::listen_with(|event, _, id| match event {
+                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_))
+                | iced::Event::Touch(iced::touch::Event::FingerPressed { .. }) => {
+                    Some(Message::PointerPressed)
+                }
                 iced::Event::Window(window::Event::Opened { .. }) => Some(Message::Opened(id)),
                 iced::Event::Window(window::Event::Rescaled(scale)) => {
                     Some(Message::Scale(id, scale))
@@ -180,9 +208,12 @@ impl App {
         if self.session.is_some() {
             return matches!(c, Stop | Close);
         }
+        if self.editor.is_some() {
+            return matches!(c, Theme(_) | Bind(_) | Defaults | Apply | Cancel | Close);
+        }
         if self.pads.visible {
             return match c {
-                Midi | Theme | Close | Open | Scan => true,
+                Midi | Settings | Close | Open | Scan => true,
                 Save => self.pads.dirty || !self.pads.bindings.is_empty(),
                 NextPort => self.pads.ports.len() > 1 && !self.pads.connected(),
                 Connect => !self.pads.ports.is_empty(),
@@ -200,7 +231,7 @@ impl App {
             Faster => self.speed + 1 < SPEEDS.len(),
             More => self.repeats + 1 < REPEATS.len(),
             Fewer => self.repeats > 0,
-            Open | Record | Theme | Close | Midi => true,
+            Open | Record | Settings | Close | Midi => true,
             _ => false,
         }
     }
@@ -216,13 +247,65 @@ impl App {
         else {
             return None;
         };
+        if matches!(key, Key::Named(Named::Tab))
+            && let Some(editor) = self.editor.as_mut()
+        {
+            editor.capture = None;
+            self.notice.clear();
+            self.error = false;
+        }
+        let shortcut = Shortcut::from_key(&key, modifiers);
+        if let Some(editor) = &mut self.editor
+            && let Some(binding) = editor.capture
+        {
+            match key.as_ref() {
+                Key::Named(
+                    Named::Shift | Named::Alt | Named::Control | Named::Super | Named::Meta,
+                ) => return None,
+                Key::Named(Named::Escape) if binding != Binding::Back => {
+                    editor.capture = None;
+                    self.notice.clear();
+                    self.error = false;
+                    return None;
+                }
+                _ => (),
+            }
+            let result = shortcut
+                .ok_or_else(|| "Use F1-F12, a letter or a number.".into())
+                .and_then(|k| self.prefs.assign(binding, k));
+            self.error = result.is_err();
+            self.notice = match result {
+                Ok(()) => {
+                    editor.capture = None;
+                    String::new()
+                }
+                Err(e) => e.to_string(),
+            };
+            return None;
+        }
+        let binding = shortcut.and_then(|k| self.prefs.find(k));
+        if self.editor.is_some()
+            && (binding == Some(Binding::Back) || matches!(key, Key::Named(Named::Escape)))
+        {
+            return Some(Cancel);
+        }
         match key.as_ref() {
             Key::Named(Named::Tab) => {
+                self.tab_navigation = true;
                 let mut order = vec![
                     Open,
                     Save,
                     Midi,
-                    Theme,
+                    Settings,
+                    Theme(true),
+                    Theme(false),
+                    Bind(Binding::Record),
+                    Bind(Binding::Open),
+                    Bind(Binding::Play),
+                    Bind(Binding::Save),
+                    Bind(Binding::Stop),
+                    Bind(Binding::Back),
+                    Defaults,
                     NextPort,
                     Scan,
                     Connect,
@@ -240,6 +323,7 @@ impl App {
                     Fewer,
                     More,
                     Cancel,
+                    Apply,
                     Discard,
                 ];
                 order.retain(|c| self.enabled(*c));
@@ -254,13 +338,13 @@ impl App {
                 None
             }
             Key::Named(Named::Enter | Named::Space) => self.focus,
-            Key::Named(Named::F8) => Some(Record),
-            Key::Named(Named::F9) if modifiers.is_empty() => Some(Play),
             Key::Named(Named::Escape) if self.confirm.is_some() => Some(Cancel),
-            Key::Named(Named::Escape) if self.pads.visible => Some(Midi),
-            Key::Character("o") if modifiers.control() => Some(Open),
-            Key::Character("s") if modifiers.control() => Some(Save),
-            _ => None,
+            _ if self.editor.is_some() => None,
+            _ if self.confirm.is_some() => (binding == Some(Binding::Back)).then_some(Cancel),
+            _ => match binding? {
+                Binding::Back if !self.pads.visible => None,
+                action => Some(action.action()),
+            },
         }
     }
 
@@ -282,7 +366,7 @@ impl App {
             return task;
         }
         let (sender, receiver) = iced::futures::channel::oneshot::channel();
-        match platform::PlayKey::register(sender) {
+        match platform::PlayKey::register(sender, self.prefs.key(Binding::Play)) {
             Ok(key) => {
                 self.play_key = Some(key);
                 let id = self.registration;
@@ -300,6 +384,7 @@ impl App {
 
     fn handle(&mut self, message: Message) -> Task<Message> {
         use Control::*;
+        let clicked_stop = matches!(message, Message::Press(Stop));
         let action = match message {
             Message::MidiHit(hit) => {
                 self.pad_hit(hit);
@@ -344,6 +429,11 @@ impl App {
                 };
                 c
             }
+            Message::PointerPressed => {
+                self.tab_navigation = false;
+                self.focus = None;
+                return Task::none();
+            }
             Message::Press(c) => {
                 self.focus = None;
                 c
@@ -354,8 +444,50 @@ impl App {
         }
         if let Some(session) = &self.session {
             self.closing |= action == Close;
-            session.progress.stop.store(true, Relaxed);
+            if clicked_stop {
+                session.progress.stop_click.store(true, Relaxed);
+            }
+            session
+                .progress
+                .stop
+                .store(true, std::sync::atomic::Ordering::Release);
             return Task::none();
+        }
+        if let Some(editor) = &mut self.editor {
+            self.notice.clear();
+            self.error = false;
+            match action {
+                Theme(dark) => {
+                    self.prefs.dark = dark;
+                    editor.capture = None;
+                }
+                Bind(binding) => {
+                    editor.capture = (editor.capture != Some(binding)).then_some(binding);
+                    self.focus = Some(action);
+                }
+                Defaults => {
+                    self.prefs = Preferences::default();
+                    editor.capture = None;
+                }
+                Apply => {
+                    if self.prefs != editor.original && self.prefs.save().is_err() {
+                        self.notice = "Could not save settings. Check folder permissions.".into();
+                        self.error = true;
+                        return Task::none();
+                    }
+                    self.editor = None;
+                    self.focus = Some(Settings);
+                }
+                Cancel | Close => {
+                    self.prefs = editor.original;
+                    self.editor = None;
+                    self.focus = Some(Settings);
+                }
+                _ => (),
+            }
+            if action != Close {
+                return Task::none();
+            }
         }
         let dirty = if self.pads.visible {
             self.pads.dirty
@@ -387,7 +519,13 @@ impl App {
         self.notice.clear();
         self.error = false;
         match action {
-            Theme => self.dark = !self.dark,
+            Settings => {
+                self.editor = Some(Editor {
+                    original: self.prefs,
+                    capture: None,
+                });
+                self.focus = None;
+            }
             Record | Play => {
                 self.release_play_key();
                 let job = if action == Record {
@@ -400,7 +538,7 @@ impl App {
                         pads: None,
                     }
                 };
-                self.session = Some(Session::start(job));
+                self.session = Some(Session::start(job, self.prefs.key(Binding::Stop)));
                 self.focus = None;
             }
             Midi | Scan | NextPort | Connect | Learn | Assign | PreviousPad | NextPad | Remove
@@ -457,7 +595,7 @@ impl App {
             self.tape.save(&path)?;
             self.notice = "Macro saved.".into();
         } else {
-            self.tape = Arc::new(Tape::open(&path)?);
+            self.tape = Arc::new(Tape::open(&path, self.prefs.key(Binding::Stop))?);
             self.notice = "Only play macros from people you trust.".into();
         }
         self.name = file_name(&path);
@@ -478,7 +616,11 @@ impl App {
                 if limited {
                     "Recording stopped at the size or time limit.".into()
                 } else {
-                    "F9 plays in any window. Ctrl+S saves the macro.".into()
+                    format!(
+                        "{} plays in any window. {} saves the macro.",
+                        self.prefs.key(Binding::Play),
+                        self.prefs.key(Binding::Save)
+                    )
                 }
             }
             Ok(Ok(Outcome::Recorded(..))) => "No input recorded.".into(),
@@ -505,7 +647,10 @@ impl App {
                     if pads.connected() && !pads.bindings.is_empty() {
                         let absolute = pads.bindings.iter().any(|b| b.tape.absolute_pointer());
                         pads.output = Some(platform::PadOutput::prepare(absolute)?);
-                        self.notice = "MIDI active. Pads play immediately. F10 stops.".into();
+                        self.notice = format!(
+                            "MIDI active. Pads play immediately. {} stops.",
+                            self.prefs.key(Binding::Stop)
+                        );
                     }
                     pads.visible = false;
                     pads.reset();
@@ -533,7 +678,10 @@ impl App {
                         name: self.name.clone(),
                         tape: self.tape.clone(),
                     })?;
-                    self.notice = format!("Assigned {pad}. Save the set with Ctrl+S.");
+                    self.notice = format!(
+                        "Assigned {pad}. Save the set with {}.",
+                        self.prefs.key(Binding::Save)
+                    );
                 }
                 PreviousPad | NextPad => {
                     let len = pads.bindings.len();
@@ -559,7 +707,11 @@ impl App {
     }
 
     fn pad_hit(&mut self, hit: midi::Hit) {
-        if self.session.is_some() || self.confirm.is_some() || !self.pads.accepts(&hit) {
+        if self.editor.is_some()
+            || self.session.is_some()
+            || self.confirm.is_some()
+            || !self.pads.accepts(&hit)
+        {
             return;
         }
         let pads = &mut self.pads;
@@ -590,12 +742,15 @@ impl App {
         self.playing_pad = Some(index);
         self.focus = None;
         self.error = false;
-        self.session = Some(Session::start(Job::Play {
-            tape,
-            speed: SPEEDS[self.speed],
-            repeats: 1,
-            pads: Some(output),
-        }));
+        self.session = Some(Session::start(
+            Job::Play {
+                tape,
+                speed: SPEEDS[self.speed],
+                repeats: 1,
+                pads: Some(output),
+            },
+            self.prefs.key(Binding::Stop),
+        ));
     }
 
     fn pad_file(&mut self, save: bool) -> Result<()> {
@@ -676,10 +831,11 @@ mod tests {
         let mut app = App::new();
         let _ = app.update(Message::Press(Control::Faster));
         let _ = app.update(Message::Press(Control::More));
-        let _ = app.update(Message::Press(Control::Theme));
-        assert!(!app.dark);
+        let _ = app.update(Message::Press(Control::Settings));
+        let _ = app.update(Message::Press(Control::Theme(false)));
+        assert!(!app.prefs.dark);
         assert_eq!((SPEEDS[app.speed], REPEATS[app.repeats]), (125, 2));
-        let _ = app.update(Message::Press(Control::Theme));
-        assert!(app.dark);
+        let _ = app.update(Message::Press(Control::Cancel));
+        assert!(app.prefs.dark);
     }
 }

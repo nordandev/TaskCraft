@@ -1,5 +1,7 @@
 // Made by Nordan
 mod keys;
+#[cfg(target_os = "linux")]
+pub(crate) use keys::evdev;
 mod script;
 #[cfg(test)]
 mod tests;
@@ -26,9 +28,10 @@ pub fn format(path: &Path) -> Option<Format> {
     }
 }
 
-pub fn parse(format: Format, data: &[u8]) -> Result<Tape> {
+pub fn parse(format: Format, data: &[u8], stop: crate::Shortcut) -> Result<Tape> {
     let mut out = Builder {
         tape: Tape::new(),
+        stop,
         #[cfg(windows)]
         wayland: false,
         #[cfg(target_os = "linux")]
@@ -42,6 +45,7 @@ pub fn parse(format: Format, data: &[u8]) -> Result<Tape> {
 }
 
 struct Builder {
+    stop: crate::Shortcut,
     tape: Tape,
     wayland: bool,
 }

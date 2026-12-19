@@ -29,7 +29,7 @@ fn compact_layout_fits_both_themes() {
     let mut app = App::new();
     let size = Size::new(464., 296.);
     for dark in [true, false] {
-        app.dark = dark;
+        app.prefs.dark = dark;
         if !dark {
             app.name = "Monthly reporting with a very long file name.taskcraft".into();
             let tape = Arc::make_mut(&mut app.tape);

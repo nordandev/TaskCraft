@@ -3,8 +3,8 @@ use super::{Action, Builder, Result};
 
 impl Builder {
     pub(super) fn key(&mut self, vk: u8, down: bool) -> Result<()> {
-        if vk == 0x79 {
-            return Err("F10 is reserved for Stop.".into());
+        if vk == self.stop.vk && self.stop.mods == 0 {
+            return Err(format!("{} is reserved for Stop.", self.stop).into());
         }
         #[cfg(windows)]
         {
@@ -27,7 +27,7 @@ impl Builder {
 }
 
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn evdev(vk: u8) -> Option<u8> {
+pub(crate) fn evdev(vk: u8) -> Option<u8> {
     // Standard US physical keys. The Xorg evdev driver adds eight to each code.
     Some(match vk {
         b'A'..=b'Z' => [

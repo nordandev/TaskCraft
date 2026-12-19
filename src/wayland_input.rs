@@ -3,7 +3,6 @@ use crate::{Result, tape::Action};
 
 // Linux input-event-codes.h. TaskCraft numbers buttons left, middle, right, back, forward.
 pub const BUTTONS: [u16; 5] = [0x110, 0x112, 0x111, 0x113, 0x114];
-pub const STOP: u16 = 68;
 
 #[derive(Default)]
 pub struct Frame {
@@ -19,17 +18,10 @@ impl Frame {
         }
     }
 
-    pub fn input(
-        &mut self,
-        kind: u16,
-        code: u16,
-        value: i32,
-        out: &mut Vec<Action>,
-    ) -> Result<bool> {
+    pub fn input(&mut self, kind: u16, code: u16, value: i32, out: &mut Vec<Action>) -> Result<()> {
         match (kind, code) {
             (0, 0) => self.flush(out), // SYN_REPORT ends a pointer sample.
             (0, 3) => return Err("Input events were lost. Try recording again.".into()),
-            (1, STOP) => return Ok(value == 1),
             (1, _) if matches!(value, 0 | 1) => {
                 self.flush(out);
                 if let Some(i) = BUTTONS.iter().position(|&b| b == code) {
@@ -51,7 +43,7 @@ impl Frame {
             }
             _ => (),
         }
-        Ok(false)
+        Ok(())
     }
 }
 
@@ -72,7 +64,7 @@ mod tests {
             (2, 6, 2),
             (0, 0, 0),
         ] {
-            assert!(!frame.input(kind, code, value, &mut out).unwrap());
+            frame.input(kind, code, value, &mut out).unwrap();
         }
         assert_eq!(
             out,
@@ -85,13 +77,12 @@ mod tests {
     }
 
     #[test]
-    fn buttons_keys_and_stop() {
+    fn buttons_and_keys() {
         let mut frame = Frame::default();
         let mut out = vec![];
-        for (code, value) in [(0x111, 1), (0x111, 0), (30, 1), (30, 2), (30, 0), (68, 0)] {
-            assert!(!frame.input(1, code, value, &mut out).unwrap());
+        for (code, value) in [(0x111, 1), (0x111, 0), (30, 1), (30, 2), (30, 0)] {
+            frame.input(1, code, value, &mut out).unwrap();
         }
-        assert!(frame.input(1, 68, 1, &mut out).unwrap());
         assert_eq!(
             out,
             [

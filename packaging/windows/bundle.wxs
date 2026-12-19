@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Made by Nordan -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:bal="http://schemas.microsoft.com/wix/BalExtension"
+     xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+  <Bundle Name="TaskCraft" Version="$(var.Version)" Manufacturer="Nordan"
+          UpgradeCode="1DC42ED7-76B4-45FD-B89F-62C6F18A31F0"
+          IconSourceFile="$(var.Work)\taskcraft.ico" AboutUrl="$(var.ProjectUrl)" DisableModify="yes">
+    <Log Disable="yes" />
+    <BootstrapperApplicationRef Id="WixStandardBootstrapperApplication.RtfLicense">
+      <bal:WixStandardBootstrapperApplication LicenseFile="$(var.Work)\license.rtf"
+          LogoFile="$(var.Work)\logo.png" ThemeFile="$(var.Source)\theme.xml"
+          LocalizationFile="$(var.Source)\thm.wxl" SuppressOptionsUI="yes" SuppressRepair="yes" />
+    </BootstrapperApplicationRef>
+    <Variable Name="LaunchTaskCraft" Type="numeric" Value="1" bal:Overridable="yes" />
+    <util:RegistrySearch Id="LegacyInstall" Root="HKCU"
+        Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Nordan.TaskCraft"
+        Value="UninstallString" Variable="LegacyInstalled" Result="exists" />
+    <bal:Condition Message="Uninstall the previous TaskCraft installation in Windows Settings first. Your saved macros will stay in place.">
+      WixBundleInstalled OR NOT LegacyInstalled
+    </bal:Condition>
+    <Chain>
+      <MsiPackage SourceFile="$(var.Msi)" DisplayInternalUI="no" Vital="yes" Compressed="yes"
+                  LogPathVariable="" RollbackLogPathVariable="">
+        <MsiProperty Name="TCLAUNCH" Value="[LaunchTaskCraft]" />
+        <MsiProperty Name="TCUILEVEL" Value="[WixBundleUILevel]" />
+        <MsiProperty Name="TCBUNDLEKEY" Value="[WixBundleProviderKey]" />
+      </MsiPackage>
+    </Chain>
+  </Bundle>
+</Wix>

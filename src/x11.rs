@@ -1,5 +1,9 @@
 // Made by Nordan
-use crate::{Result, tape::Action};
+use crate::{
+    Result, Shortcut,
+    settings::{ALT, CTRL, SHIFT},
+    tape::Action,
+};
 use x11rb::{
     connection::Connection,
     protocol::{
@@ -13,7 +17,11 @@ use x11rb::{
 
 type Keyboard = (RustConnection, u32, (u16, u16), u8);
 
-fn keyboard(symbol: u32) -> Result<Keyboard> {
+fn keyboard(shortcut: Shortcut) -> Result<Keyboard> {
+    let symbol = match shortcut.vk {
+        112..=123 => 0xffbe + u32::from(shortcut.vk - 112),
+        vk => u32::from(vk.to_ascii_lowercase()),
+    };
     let (conn, index) = x11rb::connect(None)?;
     let setup = conn.setup();
     let screen = &setup.roots[index];
@@ -33,25 +41,50 @@ fn keyboard(symbol: u32) -> Result<Keyboard> {
     Ok((conn, root, size, code))
 }
 
+fn grab(conn: &RustConnection, root: u32, key: u8, shortcut: Shortcut) -> Result<()> {
+    let mut mods = ModMask::default();
+    for (flag, mask) in [
+        (CTRL, ModMask::CONTROL),
+        (ALT, ModMask::M1),
+        (SHIFT, ModMask::SHIFT),
+    ] {
+        if shortcut.mods & flag != 0 {
+            mods |= mask;
+        }
+    }
+    // Caps Lock and Num Lock must not disable shortcuts.
+    for extra in [
+        ModMask::default(),
+        ModMask::LOCK,
+        ModMask::M2,
+        ModMask::LOCK | ModMask::M2,
+    ] {
+        conn.grab_key(
+            false,
+            root,
+            mods | extra,
+            key,
+            GrabMode::ASYNC,
+            GrabMode::ASYNC,
+        )?
+        .check()?;
+    }
+    Ok(())
+}
+
 pub struct PlayKey {
     socket: std::os::unix::net::UnixStream,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
 impl PlayKey {
-    pub fn register(pressed: iced::futures::channel::oneshot::Sender<()>) -> Result<Self> {
+    pub fn register(
+        pressed: iced::futures::channel::oneshot::Sender<()>,
+        shortcut: Shortcut,
+    ) -> Result<Self> {
         use std::os::fd::AsFd;
-        let (conn, root, _, key) = keyboard(0xffc6)?;
-        // Caps Lock and Num Lock must not disable plain F9.
-        for mask in [
-            ModMask::default(),
-            ModMask::LOCK,
-            ModMask::M2,
-            ModMask::LOCK | ModMask::M2,
-        ] {
-            conn.grab_key(false, root, mask, key, GrabMode::ASYNC, GrabMode::ASYNC)?
-                .check()?;
-        }
+        let (conn, root, _, key) = keyboard(shortcut)?;
+        grab(&conn, root, key, shortcut)?;
         let socket = conn.stream().as_fd().try_clone_to_owned()?.into();
         let worker = std::thread::Builder::new().spawn(move || {
             while let Ok(event) = conn.wait_for_event() {
@@ -86,18 +119,14 @@ pub struct Device {
 }
 
 impl Device {
-    pub fn open() -> Result<Self> {
-        let (conn, root, size, stop) = keyboard(0xffc7)?;
-        conn.grab_key(
-            false,
-            root,
-            ModMask::ANY,
-            stop,
-            GrabMode::ASYNC,
-            GrabMode::ASYNC,
-        )?
-        .check()
-        .map_err(|_| "F10 is in use. Free the stop shortcut and try again.")?;
+    pub fn stop_code(&self) -> u8 {
+        self.stop
+    }
+
+    pub fn open(shortcut: Shortcut) -> Result<Self> {
+        let (conn, root, size, stop) = keyboard(shortcut)?;
+        grab(&conn, root, stop, shortcut)
+            .map_err(|_| format!("{shortcut} is in use. Change Stop in Settings."))?;
         conn.xtest_get_version(2, 2)?.reply()?;
         Ok(Self {
             conn,
@@ -149,9 +178,6 @@ impl Device {
                 Event::KeyPress(e) if e.detail == self.stop => return Ok(true),
                 Event::XinputRawKeyPress(e) | Event::XinputRawKeyRelease(e) => {
                     let k = u8::try_from(e.detail)?;
-                    if k == self.stop {
-                        return Ok(true);
-                    }
                     out.push(Action::Key(k, false, down));
                 }
                 Event::XinputRawMotion(_) => self.pointer(out)?,
@@ -182,21 +208,16 @@ impl Device {
 
     pub fn send(&self, action: Action) -> Result<()> {
         match action {
-            Action::Key(k, _, down) => {
-                if k == self.stop {
-                    return Err("F10 is reserved for Stop.".into());
-                }
-                self.emit(
-                    if down {
-                        xproto::KEY_PRESS_EVENT
-                    } else {
-                        xproto::KEY_RELEASE_EVENT
-                    },
-                    k,
-                    0,
-                    0,
-                )
-            }
+            Action::Key(k, _, down) => self.emit(
+                if down {
+                    xproto::KEY_PRESS_EVENT
+                } else {
+                    xproto::KEY_RELEASE_EVENT
+                },
+                k,
+                0,
+                0,
+            ),
             Action::Relative(..) | Action::Absolute(..) => Err("This macro needs Wayland.".into()),
             Action::Move(x, y) => {
                 if !(0..i32::from(self.size.0)).contains(&x)

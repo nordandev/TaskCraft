@@ -4,7 +4,7 @@ mod wayland;
 #[path = "x11.rs"]
 mod x11;
 
-use crate::{Result, tape::Action};
+use crate::{Result, Shortcut, tape::Action};
 use iced::futures::channel::oneshot::Sender;
 
 pub fn is_wayland() -> bool {
@@ -24,14 +24,14 @@ pub enum PlayKey {
 }
 
 impl PlayKey {
-    pub fn register(pressed: Sender<()>) -> Result<Self> {
+    pub fn register(pressed: Sender<()>, shortcut: Shortcut) -> Result<Self> {
         if is_wayland() {
             Ok(Self::Wayland {
-                _key: wayland::PlayKey::register(pressed)?,
+                _key: wayland::PlayKey::register(pressed, shortcut)?,
             })
         } else {
             Ok(Self::X11 {
-                _key: x11::PlayKey::register(pressed)?,
+                _key: x11::PlayKey::register(pressed, shortcut)?,
             })
         }
     }
@@ -55,15 +55,28 @@ pub enum Device {
 }
 
 impl Device {
-    pub fn open(recording: bool, pads: Option<&PadOutput>, absolute: bool) -> Result<Self> {
+    pub fn open(
+        recording: bool,
+        pads: Option<&PadOutput>,
+        absolute: bool,
+        stop: Shortcut,
+    ) -> Result<Self> {
         if is_wayland() {
             Ok(Self::Wayland(Box::new(wayland::Device::open(
                 recording,
                 pads.and_then(|p| p.0.clone()),
                 absolute,
+                stop,
             )?)))
         } else {
-            Ok(Self::X11(Box::new(x11::Device::open()?)))
+            Ok(Self::X11(Box::new(x11::Device::open(stop)?)))
+        }
+    }
+
+    pub fn stop_code(&self) -> u8 {
+        match self {
+            Self::Wayland(device) => device.stop_code(),
+            Self::X11(device) => device.stop_code(),
         }
     }
 
