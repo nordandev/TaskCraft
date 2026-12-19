@@ -1,0 +1,567 @@
+// Made by Nordan
+use super::*;
+use iced::{
+    Alignment::Center,
+    Border, Color, Fill, Font, Length, color,
+    widget::{Space, button, column, container, image, row, text, tooltip},
+};
+
+pub const MONO: Font = Font::with_name("JetBrainsMono Nerd Font");
+const BOLD: Font = Font {
+    weight: iced::font::Weight::Semibold,
+    ..MONO
+};
+const BLUE: Color = color!(0x2453A6);
+
+#[derive(Clone, Copy)]
+struct Palette {
+    base: Color,
+    panel: Color,
+    ink: Color,
+    dim: Color,
+    edge: Color,
+    focus: Color,
+    button: Color,
+    hover: Color,
+    disabled: Color,
+    muted: Color,
+    tick: Color,
+    event: Color,
+    error: Color,
+}
+
+const GRAPHITE: Palette = Palette {
+    base: color!(0x202226),
+    panel: color!(0x16181C),
+    ink: color!(0xF5F6F8),
+    dim: color!(0xB8BFCA),
+    edge: color!(0x41454D),
+    focus: color!(0x9CC2FF),
+    button: color!(0x303339),
+    hover: color!(0x41464F),
+    disabled: color!(0x282B30),
+    muted: color!(0x969DA9),
+    tick: color!(0x515661),
+    event: color!(0x7198DB),
+    error: color!(0xFFABA7),
+};
+const PAPER: Palette = Palette {
+    base: color!(0xF3F4F7),
+    panel: Color::WHITE,
+    ink: color!(0x171C26),
+    dim: color!(0x495361),
+    edge: color!(0xC6CCD6),
+    focus: BLUE,
+    button: Color::WHITE,
+    hover: color!(0xE2E9F6),
+    disabled: color!(0xE9ECF1),
+    muted: color!(0x68707E),
+    tick: color!(0xB6BFCE),
+    event: color!(0x6184C1),
+    error: color!(0xA12327),
+};
+
+fn short(s: &str, max: usize) -> String {
+    if s.chars().count() > max {
+        format!("{}…", s.chars().take(max - 1).collect::<String>())
+    } else {
+        s.to_owned()
+    }
+}
+
+impl App {
+    fn palette(&self) -> Palette {
+        if self.dark { GRAPHITE } else { PAPER }
+    }
+
+    fn control<'a>(
+        &self,
+        c: Control,
+        label: &'a str,
+        hint: &'a str,
+        width: impl Into<Length>,
+    ) -> Element<'a, Message> {
+        let colors = self.palette();
+        let enabled = self.enabled(c);
+        let primary = matches!(c, Control::Record | Control::Stop);
+        let mut content = row![text(label).font(BOLD).size(14)].align_y(Center);
+        if !hint.is_empty() {
+            content =
+                content
+                    .push(Space::new().width(Fill))
+                    .push(text(hint).size(12).font(MONO).color(if !enabled {
+                        colors.muted
+                    } else if primary {
+                        Color::WHITE
+                    } else {
+                        colors.dim
+                    }));
+        }
+        self.action_button(c, content.into(), width, !hint.is_empty())
+    }
+
+    fn icon_button<'a>(
+        &self,
+        c: Control,
+        icon: &image::Handle,
+        description: &'a str,
+    ) -> Element<'a, Message> {
+        let colors = self.palette();
+        let glyph = image(icon.clone())
+            .width(16)
+            .height(16)
+            .opacity(if self.enabled(c) { 1.0_f32 } else { 0.5 });
+        tooltip(
+            self.action_button(c, glyph.into(), 30, false),
+            text(description).size(12),
+            tooltip::Position::Bottom,
+        )
+        .gap(5)
+        .padding(7)
+        .delay(Duration::from_millis(350))
+        .snap_within_viewport(true)
+        .style(move |_| container::Style {
+            background: Some(colors.button.into()),
+            text_color: Some(colors.ink),
+            border: Border {
+                color: colors.edge,
+                width: 1.0,
+                radius: 6.into(),
+            },
+            ..Default::default()
+        })
+        .into()
+    }
+
+    fn action_button<'a>(
+        &self,
+        c: Control,
+        content: Element<'a, Message>,
+        width: impl Into<Length>,
+        transport: bool,
+    ) -> Element<'a, Message> {
+        let colors = self.palette();
+        let focused = self.focus == Some(c);
+        let primary = (c == Control::Midi && self.pads.output.is_some())
+            || matches!(c, Control::Stop | Control::Discard | Control::Assign)
+            || (c == Control::Learn && self.pads.pending.is_none())
+            || (c == Control::Record && self.session.is_none());
+        let enabled = self.enabled(c);
+        button(container(content).center_x(Fill).center_y(Fill))
+            .padding([0, if transport { 12 } else { 0 }])
+            .height(if transport { 40 } else { 30 })
+            .width(width)
+            .on_press_maybe(enabled.then_some(Message::Press(c)))
+            .style(move |_, status| {
+                use button::Status::*;
+                let bg = match (primary, status) {
+                    (_, Disabled) => colors.disabled,
+                    (true, Hovered) => color!(0x2B63C3),
+                    (true, Pressed) => color!(0x1B458F),
+                    (true, _) => BLUE,
+                    (_, Hovered) => colors.hover,
+                    (_, Pressed) => colors.panel,
+                    _ => colors.button,
+                };
+                button::Style {
+                    background: Some(bg.into()),
+                    text_color: if !enabled {
+                        colors.muted
+                    } else if primary {
+                        Color::WHITE
+                    } else {
+                        colors.ink
+                    },
+                    border: Border {
+                        color: if focused {
+                            colors.focus
+                        } else if primary && enabled {
+                            color!(0x4574C5)
+                        } else {
+                            colors.edge
+                        },
+                        width: if focused { 2.0 } else { 1.0 },
+                        radius: 8.into(),
+                    },
+                    ..Default::default()
+                }
+            })
+            .into()
+    }
+
+    fn stepper(
+        &self,
+        label: &'static str,
+        value: String,
+        less: Control,
+        more: Control,
+    ) -> Element<'static, Message> {
+        row![
+            text(label).size(13).color(self.palette().dim),
+            Space::new().width(Fill),
+            self.control(less, "−", "", 30),
+            text(value).size(14).font(BOLD).width(54).align_x(Center),
+            self.control(more, "+", "", 30),
+        ]
+        .width(Fill)
+        .align_y(Center)
+        .into()
+    }
+}
+
+pub fn view(app: &App) -> Element<'_, Message> {
+    use Control::*;
+    let colors = app.palette();
+    let toolbar = if app.dark {
+        &app.icons.dark
+    } else {
+        &app.icons.light
+    };
+    let header = row![
+        image(&app.icons.logo).width(32).height(32),
+        text("TaskCraft").font(BOLD).size(19),
+        text(env!("CARGO_PKG_VERSION")).size(12).color(colors.dim),
+        Space::new().width(Fill),
+        app.icon_button(
+            Open,
+            &toolbar.open,
+            if app.pads.visible {
+                "Open MIDI set (Ctrl+O)"
+            } else {
+                "Open macro (Ctrl+O)"
+            }
+        ),
+        app.icon_button(
+            Save,
+            &toolbar.save,
+            if app.pads.visible {
+                "Save MIDI set (Ctrl+S)"
+            } else {
+                "Save macro (Ctrl+S)"
+            }
+        ),
+        app.icon_button(
+            Midi,
+            &toolbar.midi,
+            if app.pads.visible {
+                "Back to recorder (Esc)"
+            } else {
+                if app.pads.output.is_some() {
+                    "MIDI active. Manage pads"
+                } else {
+                    "MIDI pads"
+                }
+            }
+        ),
+        app.icon_button(
+            Theme,
+            &toolbar.theme,
+            if app.dark {
+                "Switch to light mode"
+            } else {
+                "Switch to dark mode"
+            }
+        ),
+    ]
+    .spacing(8)
+    .align_y(Center);
+
+    let pad = app.playing_pad.and_then(|i| app.pads.bindings.get(i));
+    let tape = pad.map_or(&app.tape, |b| &b.tape);
+    let mut label = short(&app.name, 24);
+    let mut ms = tape.duration_ms;
+    let mut count = tape.events.len();
+    let mut hint = if app.shortcut_busy && !app.error {
+        "Global F9 is unavailable. Use Play in TaskCraft.".into()
+    } else if app.notice.is_empty() {
+        "F8 records after 3 seconds. Avoid typing passwords.".to_owned()
+    } else {
+        short(&app.notice, 94)
+    };
+    let mut fraction = 0.0;
+    if let Some(s) = &app.session {
+        let p = &s.progress;
+        ms = p.elapsed.load(Relaxed);
+        if s.recording {
+            count = p.count.load(Relaxed) as usize;
+        }
+        if !p.ready.load(Relaxed) && pad.is_none() {
+            let time = 3u64.saturating_sub(s.started.elapsed().as_secs()).max(1);
+            let mode = if s.recording { "Recording" } else { "Playback" };
+            label = format!("{mode} in {time}…");
+            hint = "Switch to the target window. Press F10 to cancel.".into();
+            #[cfg(target_os = "linux")]
+            if !s.recording && crate::platform::is_wayland() && !tape.absolute_pointer() {
+                hint = "Move the pointer to the start. F10 cancels.".into();
+            }
+        } else if s.recording {
+            label = "Recording".into();
+            hint = "Press F10 to stop. Avoid typing passwords.".into();
+        } else {
+            label = pad.map_or_else(
+                || format!("Playing  /  Pass {}", p.pass.load(Relaxed)),
+                |b| format!("MIDI  {}", b.pad),
+            );
+            hint = "Press F10 to stop playback in any window.".into();
+            fraction = ms as f32 / tape.duration_ms.max(1) as f32;
+        }
+    }
+    let timer = format!(
+        "{:02}:{:02}.{:01}",
+        ms / 60000,
+        (ms / 1000) % 60,
+        (ms / 100) % 10
+    );
+    let mut timeline = iced::widget::Row::new()
+        .spacing(3)
+        .height(16)
+        .align_y(Center);
+    for i in 0..76 {
+        let active = (i as f32) < fraction * 76.0;
+        let h = if tape.events.is_empty() || app.session.as_ref().is_some_and(|s| s.recording) {
+            if i % 5 == 0 { 10 } else { 5 }
+        } else {
+            let idx = |n: u64| {
+                tape.events.partition_point(|(ms, _)| {
+                    u64::from(*ms) * 76 < n * (u64::from(tape.duration_ms) + 1)
+                })
+            };
+            let amount = idx(i + 1) - idx(i);
+            if amount == 0 {
+                4
+            } else {
+                8 + (amount.ilog2() * 2).min(8)
+            }
+        };
+        let tint = if active {
+            colors.focus
+        } else if h > 5 && count > 0 {
+            colors.event
+        } else {
+            colors.tick
+        };
+        timeline = timeline.push(container(Space::new()).width(Fill).height(h as f32).style(
+            move |_| container::Style {
+                background: Some(tint.into()),
+                border: Border::default().rounded(2),
+                ..Default::default()
+            },
+        ));
+    }
+    let display = container(
+        column![
+            row![
+                column![
+                    text(label).font(BOLD).size(14),
+                    text(if count == 1 {
+                        "1 event".into()
+                    } else {
+                        format!("{count} events")
+                    })
+                    .color(colors.dim)
+                    .size(12)
+                ]
+                .spacing(2),
+                Space::new().width(Fill),
+                text(timer).font(MONO).size(28),
+            ]
+            .align_y(Center),
+            timeline,
+        ]
+        .spacing(8),
+    )
+    .padding([10, 14])
+    .width(Fill)
+    .style(move |_| container::Style {
+        background: Some(colors.panel.into()),
+        border: Border {
+            color: colors.edge,
+            width: 1.0,
+            radius: 12.into(),
+        },
+        ..Default::default()
+    });
+    let transport = row![
+        app.control(Record, "Record", "F8", Fill),
+        app.control(Play, "Play", "F9", Fill),
+        app.control(Stop, "Stop", "F10", Fill),
+    ]
+    .spacing(8);
+    let repeats = REPEATS[app.repeats];
+    let settings = row![
+        app.stepper("Speed", format!("{}%", SPEEDS[app.speed]), Slower, Faster),
+        app.stepper(
+            "Repeat",
+            if repeats == 0 {
+                "Loop".into()
+            } else {
+                format!("{repeats}×")
+            },
+            Fewer,
+            More
+        ),
+    ]
+    .spacing(28);
+    let mut body = column![header].spacing(10);
+    if !app.pads.visible || app.confirm.is_some() {
+        body = body.push(display);
+    }
+    if app.confirm.is_some() {
+        body = body
+            .push(
+                text(
+                    if app.pads.dirty && (app.pads.visible || app.confirm == Some(Close)) {
+                        "Discard unsaved changes?"
+                    } else {
+                        "Discard the unsaved recording?"
+                    },
+                )
+                .size(17)
+                .font(BOLD),
+            )
+            .push(
+                row![
+                    app.control(Cancel, "Cancel", "", 100),
+                    app.control(Discard, "Discard", "", 100)
+                ]
+                .spacing(8),
+            );
+    } else if app.pads.visible {
+        body = body.push(pad_panel(app));
+    } else {
+        body = body
+            .push(transport)
+            .push(settings)
+            .push(
+                text(hint)
+                    .size(12)
+                    .color(if app.error || app.shortcut_busy {
+                        colors.error
+                    } else {
+                        colors.dim
+                    }),
+            );
+    }
+    container(body)
+        .padding(16)
+        .width(Fill)
+        .height(Fill)
+        .style(move |_| container::Style {
+            background: Some(colors.base.into()),
+            text_color: Some(colors.ink),
+            ..Default::default()
+        })
+        .into()
+}
+
+fn pad_panel(app: &App) -> Element<'_, Message> {
+    use Control::*;
+    let p = &app.pads;
+    let c = app.palette();
+    let port = p
+        .ports
+        .get(p.port)
+        .map_or("No MIDI input", |item| item.0.as_str());
+    let current = p.bindings.get(p.selected);
+    let replace = p
+        .pending
+        .is_some_and(|pad| p.bindings.iter().any(|b| b.pad == pad));
+    let position = if p.bindings.is_empty() {
+        "0 pads".into()
+    } else {
+        format!("{}/{}", p.selected + 1, p.bindings.len())
+    };
+    let name = current.map_or_else(
+        || "No pads assigned".into(),
+        |b| format!("{}   {}", b.pad, short(&b.name, 21)),
+    );
+    let hint = if !app.notice.is_empty() {
+        short(&app.notice, 98)
+    } else if p.learning {
+        "Press a pad on the controller.".into()
+    } else if !p.connected() {
+        "Connect a MIDI input. Refresh after plugging it in.".into()
+    } else if app.tape.events.is_empty() {
+        "Open or record a macro in the recorder to use Learn.".into()
+    } else {
+        "Learn a pad, then press Esc to play from other apps.".into()
+    };
+    let display = container(
+        column![
+            row![
+                text(if p.dirty { "MIDI pads *" } else { "MIDI pads" })
+                    .size(14)
+                    .font(BOLD),
+                Space::new().width(Fill),
+                text(position).size(13).color(c.dim)
+            ]
+            .align_y(Center),
+            text(name).size(13),
+        ]
+        .spacing(5),
+    )
+    .padding([9, 12])
+    .width(Fill)
+    .style(move |_| container::Style {
+        background: Some(c.panel.into()),
+        border: Border {
+            color: c.edge,
+            width: 1.,
+            radius: 9.into(),
+        },
+        ..Default::default()
+    });
+    column![
+        row![
+            text(short(port, 21)).font(BOLD).size(13),
+            Space::new().width(Fill),
+            app.control(NextPort, "Next", "", 48),
+            app.control(Scan, "Refresh", "", 70),
+            app.control(
+                Connect,
+                if p.connected() {
+                    "Disconnect"
+                } else {
+                    "Connect"
+                },
+                "",
+                96
+            )
+        ]
+        .spacing(6)
+        .align_y(Center),
+        display,
+        row![
+            app.control(PreviousPad, "<", "", 32),
+            app.control(NextPad, ">", "", 32),
+            app.control(Remove, "Remove", "", 70),
+            app.control(Undo, "Undo", "", 52),
+            Space::new().width(Fill),
+            app.control(
+                Learn,
+                if p.learning || p.pending.is_some() {
+                    "Cancel"
+                } else {
+                    "Learn"
+                },
+                "",
+                72
+            ),
+            app.control(Assign, if replace { "Replace" } else { "Assign" }, "", 80)
+        ]
+        .spacing(6),
+        row![
+            text(format!("Macro  {}", short(&app.name, 25)))
+                .size(13)
+                .color(c.dim),
+            Space::new().width(Fill),
+            app.control(Midi, "Done", "Esc", 104)
+        ]
+        .align_y(Center),
+        text(hint)
+            .size(12)
+            .color(if app.error { c.error } else { c.dim })
+    ]
+    .spacing(8)
+    .into()
+}

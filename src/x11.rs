@@ -1,0 +1,231 @@
+// Made by Nordan
+use crate::{Result, tape::Action};
+use x11rb::{
+    connection::Connection,
+    protocol::{
+        Event,
+        xinput::{self, ConnectionExt as _, XIEventMask as Mask},
+        xproto::{self, ConnectionExt as _, GrabMode, ModMask},
+        xtest::ConnectionExt as _,
+    },
+    rust_connection::RustConnection,
+};
+
+type Keyboard = (RustConnection, u32, (u16, u16), u8);
+
+fn keyboard(symbol: u32) -> Result<Keyboard> {
+    let (conn, index) = x11rb::connect(None)?;
+    let setup = conn.setup();
+    let screen = &setup.roots[index];
+    let root = screen.root;
+    let size = (screen.width_in_pixels, screen.height_in_pixels);
+    let first = setup.min_keycode;
+    let map = conn
+        .get_keyboard_mapping(first, setup.max_keycode - first + 1)?
+        .reply()?;
+    let code = map
+        .keysyms
+        .chunks(usize::from(map.keysyms_per_keycode).max(1))
+        .position(|keys| keys.first() == Some(&symbol))
+        .ok_or("Shortcut missing from this keyboard layout.")? as u8
+        + first;
+
+    Ok((conn, root, size, code))
+}
+
+pub struct PlayKey {
+    socket: std::os::unix::net::UnixStream,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl PlayKey {
+    pub fn register(pressed: iced::futures::channel::oneshot::Sender<()>) -> Result<Self> {
+        use std::os::fd::AsFd;
+        let (conn, root, _, key) = keyboard(0xffc6)?;
+        // Caps Lock and Num Lock must not disable plain F9.
+        for mask in [
+            ModMask::default(),
+            ModMask::LOCK,
+            ModMask::M2,
+            ModMask::LOCK | ModMask::M2,
+        ] {
+            conn.grab_key(false, root, mask, key, GrabMode::ASYNC, GrabMode::ASYNC)?
+                .check()?;
+        }
+        let socket = conn.stream().as_fd().try_clone_to_owned()?.into();
+        let worker = std::thread::Builder::new().spawn(move || {
+            while let Ok(event) = conn.wait_for_event() {
+                if matches!(event, Event::KeyPress(e) if e.detail == key) {
+                    let _ = pressed.send(());
+                    break;
+                }
+            }
+        })?;
+        Ok(Self {
+            socket,
+            worker: Some(worker),
+        })
+    }
+}
+
+impl Drop for PlayKey {
+    fn drop(&mut self) {
+        // Closing the dedicated X11 connection releases the grabs and wakes wait_for_event.
+        let _ = self.socket.shutdown(std::net::Shutdown::Both);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+pub struct Device {
+    conn: RustConnection,
+    root: u32,
+    stop: u8,
+    size: (u16, u16),
+}
+
+impl Device {
+    pub fn open() -> Result<Self> {
+        let (conn, root, size, stop) = keyboard(0xffc7)?;
+        conn.grab_key(
+            false,
+            root,
+            ModMask::ANY,
+            stop,
+            GrabMode::ASYNC,
+            GrabMode::ASYNC,
+        )?
+        .check()
+        .map_err(|_| "F10 is in use. Free the stop shortcut and try again.")?;
+        conn.xtest_get_version(2, 2)?.reply()?;
+        Ok(Self {
+            conn,
+            root,
+            stop,
+            size,
+        })
+    }
+
+    pub fn record(&self) -> Result<()> {
+        self.conn.xinput_xi_query_version(2, 1)?.reply()?;
+        self.conn
+            .xinput_xi_select_events(
+                self.root,
+                &[xinput::EventMask {
+                    deviceid: xinput::Device::ALL_MASTER.into(),
+                    mask: vec![
+                        Mask::RAW_KEY_PRESS
+                            | Mask::RAW_KEY_RELEASE
+                            | Mask::RAW_BUTTON_PRESS
+                            | Mask::RAW_BUTTON_RELEASE
+                            | Mask::RAW_MOTION,
+                    ],
+                }],
+            )?
+            .check()?;
+        Ok(())
+    }
+
+    fn pointer(&self, out: &mut Vec<Action>) -> Result<()> {
+        let p = self.conn.query_pointer(self.root)?.reply()?;
+        let point = Action::Move(p.root_x.into(), p.root_y.into());
+        if out.last() != Some(&point) {
+            out.push(point);
+        }
+        Ok(())
+    }
+
+    pub fn poll(&self, out: &mut Vec<Action>) -> Result<bool> {
+        for _ in 0..256 {
+            let Some(event) = self.conn.poll_for_event()? else {
+                break;
+            };
+            let down = matches!(
+                event,
+                Event::XinputRawKeyPress(_) | Event::XinputRawButtonPress(_)
+            );
+            match event {
+                Event::KeyPress(e) if e.detail == self.stop => return Ok(true),
+                Event::XinputRawKeyPress(e) | Event::XinputRawKeyRelease(e) => {
+                    let k = u8::try_from(e.detail)?;
+                    if k == self.stop {
+                        return Ok(true);
+                    }
+                    out.push(Action::Key(k, false, down));
+                }
+                Event::XinputRawMotion(_) => self.pointer(out)?,
+                Event::XinputRawButtonPress(e) | Event::XinputRawButtonRelease(e) => {
+                    self.pointer(out)?;
+                    match e.detail {
+                        1..=3 => out.push(Action::Button(e.detail as u8, down)),
+                        8..=9 => out.push(Action::Button(e.detail as u8 - 4, down)),
+                        4..=7 if down => out.push(Action::Scroll(
+                            if matches!(e.detail, 4 | 7) { 120 } else { -120 },
+                            e.detail >= 6,
+                        )),
+                        _ => (),
+                    }
+                }
+                _ => (),
+            }
+        }
+        Ok(false)
+    }
+
+    fn emit(&self, kind: u8, detail: u8, x: i16, y: i16) -> Result<()> {
+        self.conn
+            .xtest_fake_input(kind, detail, 0, self.root, x, y, 0)?
+            .check()?;
+        Ok(())
+    }
+
+    pub fn send(&self, action: Action) -> Result<()> {
+        match action {
+            Action::Key(k, _, down) => {
+                if k == self.stop {
+                    return Err("F10 is reserved for Stop.".into());
+                }
+                self.emit(
+                    if down {
+                        xproto::KEY_PRESS_EVENT
+                    } else {
+                        xproto::KEY_RELEASE_EVENT
+                    },
+                    k,
+                    0,
+                    0,
+                )
+            }
+            Action::Relative(..) | Action::Absolute(..) => Err("This macro needs Wayland.".into()),
+            Action::Move(x, y) => {
+                if !(0..i32::from(self.size.0)).contains(&x)
+                    || !(0..i32::from(self.size.1)).contains(&y)
+                {
+                    return Err("The recorded point is outside this desktop.".into());
+                }
+                self.emit(xproto::MOTION_NOTIFY_EVENT, 0, x.try_into()?, y.try_into()?)
+            }
+            Action::Button(n, down) => self.emit(
+                if down {
+                    xproto::BUTTON_PRESS_EVENT
+                } else {
+                    xproto::BUTTON_RELEASE_EVENT
+                },
+                if n > 3 { n + 4 } else { n },
+                0,
+                0,
+            ),
+            Action::Scroll(amount, horizontal) => {
+                let button = match (horizontal, amount > 0) {
+                    (false, true) => 4,
+                    (false, false) => 5,
+                    (true, false) => 6,
+                    (true, true) => 7,
+                };
+                self.emit(xproto::BUTTON_PRESS_EVENT, button, 0, 0)?;
+                self.emit(xproto::BUTTON_RELEASE_EVENT, button, 0, 0)
+            }
+        }
+    }
+}

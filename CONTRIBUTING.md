@@ -1,7 +1,7 @@
 <!-- Made by Nordan -->
 # Contributing to TaskCraft
 
-Send changes as GitHub pull requests. TaskCraft is one Rust crate that builds for Windows and for Linux under X11 or Wayland. Version 0.1.0 is still in development, so the recording format and the interface can change between commits.
+Send changes as GitHub pull requests. TaskCraft builds for Windows and for Linux under X11 or Wayland. The packaging tool in `packaging/` builds the Linux archives.
 
 You need a recent stable Rust toolchain, because the crate uses edition 2024. On Linux, the `midir` crate also needs the ALSA development headers and `pkg-config`. On Windows, use the MSVC toolchain with the Visual Studio build tools. `.cargo/config.toml` links the C runtime statically there, so the exe runs without `VCRUNTIME140.dll`.
 
@@ -29,7 +29,7 @@ Format only the lines you changed. The repository has no `rustfmt.toml`.
 
 ## Tests
 
-Tests do not send keyboard or mouse input, register global shortcuts or open input devices. They cover the parts that work without a desktop. That means the `.taskcraft` format and its checks in `src/tape.rs`, playback timing and released keys in `src/engine.rs`, app state in `src/main.rs`, the `evdev` event decoding in `src/wayland_input.rs`, coordinate math in `src/windows.rs`, the embedded icons and a headless layout check of the window. File tests write only inside a temporary directory. Keep new tests within these limits.
+Tests do not send keyboard or mouse input, register global shortcuts or open input devices. They cover the parts that work without a desktop. That means the `.taskcraft` format and its checks in `src/tape.rs`, macro imports in `src/import/`, playback timing and released keys in `src/engine.rs`, app state in `src/main.rs`, the `evdev` event decoding in `src/wayland_input.rs`, coordinate math in `src/windows.rs`, the embedded icons and a headless layout check of the window. File tests write only inside a temporary directory. Keep new tests within these limits.
 
 Recording and playback on a real desktop are tested by hand. Describe in the pull request what you recorded, where you played it back (Windows build, or Linux distribution with X11 or the Wayland compositor) and what happened.
 

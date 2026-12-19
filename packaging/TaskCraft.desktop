@@ -1,0 +1,8 @@
+# Made by Nordan
+[Desktop Entry]
+Type=Application
+Name=TaskCraft
+Exec=AppRun
+Icon=TaskCraft
+Categories=Utility;
+Terminal=false

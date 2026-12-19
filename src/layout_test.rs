@@ -1,0 +1,130 @@
+// Made by Nordan
+use super::*;
+use iced::{
+    Pixels, Renderer, Size,
+    advanced::{
+        Layout,
+        graphics::text::font_system,
+        layout,
+        renderer::{Headless, Style},
+        widget::Tree,
+    },
+};
+
+#[test]
+fn compact_layout_fits_both_themes() {
+    let mut fonts = font_system().write().unwrap();
+    fonts.load_font(
+        include_bytes!("../assets/fonts/JetBrainsMonoNerdFont-Regular.ttf")
+            .as_slice()
+            .into(),
+    );
+    fonts.load_font(
+        include_bytes!("../assets/fonts/JetBrainsMonoNerdFont-SemiBold.ttf")
+            .as_slice()
+            .into(),
+    );
+    drop(fonts);
+    let mut renderer = Renderer::new(ui::MONO, Pixels(16.0));
+    let mut app = App::new();
+    let size = Size::new(464., 296.);
+    for dark in [true, false] {
+        app.dark = dark;
+        if !dark {
+            app.name = "Monthly reporting with a very long file name.taskcraft".into();
+            let tape = Arc::make_mut(&mut app.tape);
+            tape.duration_ms = 86312;
+            tape.events.push((11111, tape::Action::Move(0, 0)));
+            app.notice = "F9 plays in any window. Ctrl+S saves the macro.".into();
+        }
+        let mut root = app.view();
+        let mut tree = Tree::new(root.as_widget());
+        let node = root.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, size),
+        );
+        let body = &node.children()[0];
+        let sections = body.children();
+        assert_eq!(sections.len(), 5);
+        for (row, min) in sections.iter().zip([32., 76., 40., 30., 15.]) {
+            assert!(row.bounds().height >= min, "{:?}", row.bounds());
+        }
+        if let Some(dir) = std::env::var_os("TASKCRAFT_RENDER_DIR") {
+            let theme = if dark {
+                iced::Theme::Dark
+            } else {
+                iced::Theme::Light
+            };
+            root.as_widget_mut().update(
+                &mut tree,
+                &iced::Event::Window(iced::window::Event::RedrawRequested(
+                    iced::time::Instant::now(),
+                )),
+                Layout::new(&node),
+                iced::mouse::Cursor::Unavailable,
+                &renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut iced::advanced::Shell::new(&mut Vec::new()),
+                &iced::Rectangle::with_size(size),
+            );
+            root.as_widget().draw(
+                &tree,
+                &mut renderer,
+                &theme,
+                &Style::default(),
+                Layout::new(&node),
+                iced::mouse::Cursor::Unavailable,
+                &iced::Rectangle::with_size(size),
+            );
+            let pixels = renderer.screenshot(Size::new(464, 296), 1.0, iced::Color::BLACK);
+            let name = if dark { "graphite.rgba" } else { "paper.rgba" };
+            std::fs::write(Path::new(&dir).join(name), pixels).unwrap();
+        }
+    }
+}
+
+#[test]
+fn toolbar_tooltips_work_even_when_save_is_disabled() {
+    let app = App::new();
+    assert!(!app.enabled(Control::Save));
+    let renderer = Renderer::new(ui::MONO, Pixels(16.0));
+    let viewport = iced::Rectangle::with_size(Size::new(464., 296.));
+    let mut root = app.view();
+    let mut tree = Tree::new(root.as_widget());
+    let node = root.as_widget_mut().layout(
+        &mut tree,
+        &renderer,
+        &layout::Limits::new(Size::ZERO, viewport.size()),
+    );
+    let layout = Layout::new(&node);
+    let header = layout.children().next().unwrap().children().next().unwrap();
+    let buttons: Vec<_> = header.children().skip(4).collect();
+    assert_eq!(buttons.len(), 4);
+    for button in buttons {
+        let cursor = iced::mouse::Cursor::Available(button.bounds().center());
+        for after_delay in [false, true] {
+            if after_delay {
+                std::thread::sleep(Duration::from_millis(365));
+            }
+            root.as_widget_mut().update(
+                &mut tree,
+                &iced::Event::Window(window::Event::RedrawRequested(iced::time::Instant::now())),
+                layout,
+                cursor,
+                &renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut iced::advanced::Shell::new(&mut Vec::new()),
+                &viewport,
+            );
+            let overlay = root.as_widget_mut().overlay(
+                &mut tree,
+                layout,
+                &renderer,
+                &viewport,
+                iced::Vector::ZERO,
+            );
+            assert_eq!(overlay.is_some(), after_delay);
+        }
+    }
+}

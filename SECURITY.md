@@ -20,7 +20,7 @@ If the report needs a `.taskcraft` file, record one with test text only. The fil
 
 ## Versions
 
-TaskCraft 0.1.0 is in development and has no release yet. Fixes go into the current code.
+Report issues against the latest release, currently 0.1.0. Include a small example with dummy input if the issue involves a macro file.
 
 ## Scope
 

@@ -1,0 +1,395 @@
+// Made by Nordan
+use crate::{
+    Result,
+    tape::Action,
+    wayland_input::{BUTTONS, Frame, STOP},
+};
+use evdev::{
+    AbsInfo, AbsoluteAxisCode as Abs, AttributeSet, EventType, InputEvent, KeyCode,
+    RelativeAxisCode as Axis, UinputAbsSetup, raw_stream::RawDevice, uinput::VirtualDevice,
+};
+use iced::futures::channel::oneshot::Sender;
+use nix::{
+    errno::Errno,
+    poll::{PollFd, PollFlags, PollTimeout, poll},
+};
+use std::{
+    fs::{self, OpenOptions},
+    io,
+    os::{
+        fd::{AsFd, AsRawFd},
+        unix::{fs::OpenOptionsExt, net::UnixStream},
+    },
+    thread::{self, JoinHandle},
+};
+
+const KEYBOARD: &str = "TaskCraft Keyboard";
+const POINTER: &str = "TaskCraft Absolute Pointer";
+const MOUSE: &str = "TaskCraft Mouse";
+
+// EVIOCSMASK applies only to our descriptor. Outside Record, let the kernel
+// deliver just the requested shortcut, including on keyboards with MSC_SCAN.
+#[repr(C)]
+struct InputMask {
+    kind: u32,
+    size: u32,
+    bits: u64,
+}
+
+nix::ioctl_write_ptr!(set_mask, b'E', 0x93, InputMask);
+
+fn allow_only(file: &fs::File, kind: u16, code: u16) -> Result<()> {
+    let mut bits = [0usize; 128 / usize::BITS as usize];
+    let width = usize::BITS as usize;
+    bits[code as usize / width] |= 1 << (code as usize % width);
+    let mask = InputMask {
+        kind: kind.into(),
+        size: size_of_val(&bits) as u32,
+        bits: bits.as_ptr() as u64,
+    };
+    // SAFETY: both the kernel input_mask and its bitmap live until the ioctl returns.
+    unsafe { set_mask(file.as_raw_fd(), &mask)? };
+    Ok(())
+}
+
+struct Source {
+    device: RawDevice,
+    frame: Frame,
+    pointer: Option<Pointer>,
+}
+
+// Hyper-V presents the mouse as two absolute axes instead of relative motion.
+struct Pointer {
+    range: [AbsInfo; 2],
+    point: [u16; 2],
+    moved: bool,
+}
+
+impl Pointer {
+    fn open(device: &RawDevice) -> Result<Self> {
+        let mut axes = device.get_absinfo()?;
+        let x = axes
+            .find(|(a, _)| *a == Abs::ABS_X)
+            .ok_or("Missing X axis.")?
+            .1;
+        let y = axes
+            .find(|(a, _)| *a == Abs::ABS_Y)
+            .ok_or("Missing Y axis.")?
+            .1;
+        let mut p = Self {
+            range: [x, y],
+            point: [0; 2],
+            moved: false,
+        };
+        for i in 0..2 {
+            p.update(i, p.range[i].value());
+        }
+        Ok(p)
+    }
+
+    fn update(&mut self, i: usize, value: i32) {
+        let range = self.range[i];
+        let span = (i64::from(range.maximum()) - i64::from(range.minimum())).max(1);
+        let pos = (i64::from(value) - i64::from(range.minimum())).clamp(0, span);
+        self.point[i] = ((pos * 65535 + span / 2) / span) as u16;
+        self.moved = true;
+    }
+
+    fn input(&mut self, event: InputEvent, out: &mut Vec<Action>) {
+        if event.event_type() == EventType::ABSOLUTE && event.code() <= 1 {
+            self.update(event.code() as usize, event.value());
+        } else if (self.moved && event.event_type() == EventType::SYNCHRONIZATION)
+            || event.event_type() == EventType::KEY
+        {
+            out.push(Action::Absolute(self.point[0], self.point[1]));
+            self.moved = false;
+        }
+    }
+}
+
+fn sources(shortcut: Option<KeyCode>) -> Result<Vec<Source>> {
+    let mut inputs = vec![];
+    let mut has_keyboard = false;
+    let entries = fs::read_dir("/dev/input").map_err(|_| "Wayland needs access to /dev/input.")?;
+    for entry in entries.flatten() {
+        if !entry.file_name().as_encoded_bytes().starts_with(b"event") {
+            continue;
+        }
+        let Ok(file) = OpenOptions::new()
+            .read(true)
+            .custom_flags(nix::libc::O_NONBLOCK | nix::libc::O_NOFOLLOW)
+            .open(entry.path())
+        else {
+            continue;
+        };
+        if let Some(key) = shortcut {
+            allow_only(&file, EventType::KEY.0, key.0)?;
+            allow_only(&file, 0, EventType::KEY.0)?;
+        }
+        let Ok(device) = RawDevice::from_fd(file.into()) else {
+            continue;
+        };
+        if matches!(device.name(), Some(KEYBOARD | MOUSE | POINTER)) {
+            continue;
+        }
+        let Some(keys) = device.supported_keys() else {
+            continue;
+        };
+        let keyboard = keys.contains(shortcut.unwrap_or(KeyCode::KEY_F10));
+        let mouse = keys.contains(KeyCode::BTN_LEFT)
+            && device
+                .supported_relative_axes()
+                .is_some_and(|a| a.contains(Axis::REL_X) && a.contains(Axis::REL_Y));
+        let absolute = shortcut.is_none()
+            && !mouse
+            && keys.contains(KeyCode::BTN_LEFT)
+            && !keys.contains(KeyCode::BTN_TOOL_FINGER)
+            && !keys.contains(KeyCode::BTN_TOUCH)
+            && device
+                .supported_absolute_axes()
+                .is_some_and(|axes| axes.contains(Abs::ABS_X) && axes.contains(Abs::ABS_Y));
+        if keyboard || absolute || (shortcut.is_none() && mouse) {
+            has_keyboard |= keyboard;
+            inputs.push(Source {
+                pointer: absolute.then(|| Pointer::open(&device)).transpose()?,
+                device,
+                frame: Frame::default(),
+            });
+        }
+    }
+    if !has_keyboard {
+        return Err("Wayland needs a readable keyboard in /dev/input.".into());
+    }
+    Ok(inputs)
+}
+
+fn shortcut_pressed(inputs: &mut [Source], key: KeyCode) -> Result<bool> {
+    for input in inputs {
+        match input.device.fetch_events() {
+            Ok(mut events) => {
+                if events.any(|e| {
+                    e.event_type() == EventType::KEY && e.code() == key.0 && e.value() == 1
+                }) {
+                    return Ok(true);
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => (),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(false)
+}
+
+pub struct PlayKey {
+    cancel: UnixStream,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl PlayKey {
+    pub fn register(pressed: Sender<()>) -> Result<Self> {
+        let mut inputs = sources(Some(KeyCode::KEY_F9))?;
+        let (cancel, wake) = UnixStream::pair()?;
+        let worker = thread::Builder::new().spawn(move || {
+            loop {
+                let mut fds = vec![PollFd::new(wake.as_fd(), PollFlags::POLLIN)];
+                fds.extend(
+                    inputs
+                        .iter()
+                        .map(|s| PollFd::new(s.device.as_fd(), PollFlags::POLLIN)),
+                );
+                match poll(&mut fds, PollTimeout::NONE) {
+                    Err(Errno::EINTR) => continue,
+                    Err(_) => break,
+                    Ok(_) if fds[0].any().unwrap_or(true) => break,
+                    Ok(_) => (),
+                }
+                match shortcut_pressed(&mut inputs, KeyCode::KEY_F9) {
+                    Ok(true) => {
+                        let _ = pressed.send(());
+                        break;
+                    }
+                    Ok(false) => (),
+                    Err(_) => break,
+                }
+            }
+        })?;
+        Ok(Self {
+            cancel,
+            worker: Some(worker),
+        })
+    }
+}
+
+impl Drop for PlayKey {
+    fn drop(&mut self) {
+        let _ = self.cancel.shutdown(std::net::Shutdown::Both);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+pub struct Device {
+    inputs: Vec<Source>,
+    recording: bool,
+    output: Option<SharedOutput>,
+}
+
+impl Device {
+    pub fn open(recording: bool, pads: Option<SharedOutput>, absolute: bool) -> Result<Self> {
+        let inputs = sources(Some(KeyCode::KEY_F10))?;
+        // Give the compositor the countdown to discover the virtual devices.
+        let output = if recording {
+            None
+        } else {
+            Some(match pads {
+                Some(p) => p,
+                None => Output::shared(absolute)?,
+            })
+        };
+        Ok(Self {
+            inputs,
+            recording: false,
+            output,
+        })
+    }
+
+    pub fn record(&mut self) -> Result<()> {
+        self.inputs = sources(None)?;
+        self.recording = true;
+        Ok(())
+    }
+
+    pub fn poll(&mut self, out: &mut Vec<Action>) -> Result<bool> {
+        if !self.recording {
+            return shortcut_pressed(&mut self.inputs, KeyCode::KEY_F10);
+        }
+        for source in &mut self.inputs {
+            let events = match source.device.fetch_events() {
+                Ok(events) => events,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
+                Err(e) => return Err(e.into()),
+            };
+            for e in events {
+                if let Some(p) = &mut source.pointer {
+                    p.input(e, out);
+                }
+                if source
+                    .frame
+                    .input(e.event_type().0, e.code(), e.value(), out)?
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn send(&mut self, action: Action) -> Result<()> {
+        self.output
+            .as_mut()
+            .ok_or("Playback is not active.")?
+            .lock()
+            .map_err(|_| "MIDI output failed.")?
+            .send(action)
+    }
+}
+
+pub type SharedOutput = std::sync::Arc<std::sync::Mutex<Output>>;
+
+pub struct Output {
+    keyboard: VirtualDevice,
+    mouse: VirtualDevice,
+    pointer: Option<VirtualDevice>,
+}
+
+impl Output {
+    pub fn shared(absolute: bool) -> Result<SharedOutput> {
+        let keys: AttributeSet<_> = (1..=255).filter(|&k| k != STOP).map(KeyCode).collect();
+        let buttons: AttributeSet<_> = BUTTONS.into_iter().map(KeyCode).collect();
+        let axes: AttributeSet<_> = [Axis::REL_X, Axis::REL_Y, Axis::REL_WHEEL, Axis::REL_HWHEEL]
+            .into_iter()
+            .collect();
+        let builder = || {
+            VirtualDevice::builder().map_err(|_| "Wayland playback needs access to /dev/uinput.")
+        };
+        let keyboard = builder()?.name(KEYBOARD).with_keys(&keys)?.build()?;
+        let mouse = builder()?
+            .name(MOUSE)
+            .with_keys(&buttons)?
+            .with_relative_axes(&axes)?
+            .build()?;
+        let pointer = if absolute {
+            let axis = |code| UinputAbsSetup::new(code, AbsInfo::new(0, 0, 65535, 0, 0, 0));
+            Some(
+                builder()?
+                    .name(POINTER)
+                    .with_keys(&buttons)?
+                    .with_absolute_axis(&axis(Abs::ABS_X))?
+                    .with_absolute_axis(&axis(Abs::ABS_Y))?
+                    .build()?,
+            )
+        } else {
+            None
+        };
+        Ok(std::sync::Arc::new(std::sync::Mutex::new(Self {
+            pointer,
+            keyboard,
+            mouse,
+        })))
+    }
+
+    fn send(&mut self, action: Action) -> Result<()> {
+        let key = |code, down: bool| InputEvent::new(EventType::KEY.0, code, down.into());
+        let rel = |axis: Axis, value| InputEvent::new(EventType::RELATIVE.0, axis.0, value);
+        match action {
+            Action::Key(k, false, down) if k != 0 && u16::from(k) != STOP => {
+                self.keyboard.emit(&[key(k.into(), down)])?;
+            }
+            Action::Absolute(x, y) => self
+                .pointer
+                .as_mut()
+                .ok_or("Absolute pointer unavailable.")?
+                .emit(&[
+                    InputEvent::new(EventType::ABSOLUTE.0, Abs::ABS_X.0, x.into()),
+                    InputEvent::new(EventType::ABSOLUTE.0, Abs::ABS_Y.0, y.into()),
+                ])?,
+            Action::Relative(x, y) => self
+                .mouse
+                .emit(&[rel(Axis::REL_X, x.into()), rel(Axis::REL_Y, y.into())])?,
+            Action::Button(n @ 1..=5, down) => {
+                self.mouse.emit(&[key(BUTTONS[n as usize - 1], down)])?
+            }
+            Action::Scroll(amount, horizontal) => {
+                let axis = if horizontal {
+                    Axis::REL_HWHEEL
+                } else {
+                    Axis::REL_WHEEL
+                };
+                self.mouse.emit(&[rel(axis, i32::from(amount) / 120)])?;
+            }
+            _ => return Err("Invalid Wayland event.".into()),
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn absolute_axes_are_normalized_and_sent_as_a_pair() {
+        let range = AbsInfo::new(0, -100, 100, 0, 0, 0);
+        let mut p = Pointer {
+            range: [range; 2],
+            point: [0; 2],
+            moved: false,
+        };
+        let mut output = vec![];
+        p.input(InputEvent::new(3, 0, 0), &mut output);
+        p.input(InputEvent::new(3, 1, 150), &mut output);
+        assert!(output.is_empty());
+        p.input(InputEvent::new(0, 0, 0), &mut output);
+        assert_eq!(output, [Action::Absolute(32768, 65535)]);
+    }
+}

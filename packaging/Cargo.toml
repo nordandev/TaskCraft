@@ -1,0 +1,11 @@
+# Made by Nordan
+[package]
+name = "taskcraft-pack"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+backhand = { version = "0.25.5", default-features = false, features = ["gzip"] }
+flate2 = "1"
+tar = { version = "0.4", default-features = false }

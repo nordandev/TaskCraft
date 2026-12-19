@@ -1,0 +1,251 @@
+// Made by Nordan
+use crate::{
+    Result,
+    platform::{Device, PadOutput},
+    tape::{Action, MAX_EVENTS, MAX_MS, Tape},
+};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+#[derive(Default)]
+pub struct Progress {
+    pub stop: AtomicBool,
+    pub ready: AtomicBool,
+    pub elapsed: AtomicU32,
+    pub count: AtomicU32,
+    pub pass: AtomicU32,
+}
+
+pub enum Job {
+    Record,
+    Play {
+        tape: Arc<Tape>,
+        speed: u32,
+        repeats: u32,
+        pads: Option<PadOutput>,
+    },
+}
+
+pub enum Outcome {
+    Recorded(Tape, bool),
+    Cancelled,
+    Finished,
+}
+
+pub struct Session {
+    pub progress: Arc<Progress>,
+    pub started: Instant,
+    pub recording: bool,
+    pub worker: JoinHandle<std::result::Result<Outcome, String>>,
+}
+
+impl Session {
+    pub fn start(job: Job) -> Self {
+        let started = Instant::now();
+        let recording = matches!(job, Job::Record);
+        let progress = Arc::<Progress>::default();
+        let state = progress.clone();
+        let worker = thread::spawn(move || run(job, &state).map_err(|e| e.to_string()));
+        Self {
+            started,
+            recording,
+            progress,
+            worker,
+        }
+    }
+}
+
+fn run(job: Job, state: &Progress) -> Result<Outcome> {
+    let pads = match &job {
+        Job::Play { pads, .. } => pads.as_ref(),
+        Job::Record => None,
+    };
+    let instant = pads.is_some();
+    let absolute = matches!(&job, Job::Play { tape, .. } if !instant && tape.absolute_pointer());
+    let mut device = Device::open(matches!(job, Job::Record), pads, absolute)?;
+    let mut pending = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !instant && Instant::now() < deadline {
+        if state.stop.load(Relaxed) || device.poll(&mut pending)? {
+            return Ok(Outcome::Cancelled);
+        }
+        thread::sleep(Duration::from_millis(8));
+    }
+    state.ready.store(true, Relaxed);
+    match job {
+        Job::Record => {
+            device.record()?;
+            let start = Instant::now();
+            let mut tape = Tape::new();
+            loop {
+                let stop = device.poll(&mut pending)?;
+                let ms = start.elapsed().as_millis().min(MAX_MS as u128) as u32;
+                tape.duration_ms = ms;
+                for action in pending.drain(..) {
+                    if tape.events.len() == MAX_EVENTS {
+                        break;
+                    }
+                    tape.events.push((ms, action));
+                }
+                state.elapsed.store(ms, Relaxed);
+                state.count.store(tape.events.len() as u32, Relaxed);
+                let limit = ms >= MAX_MS || tape.events.len() == MAX_EVENTS;
+                if state.stop.load(Relaxed) {
+                    trim_stop_click(&mut tape);
+                    return Ok(Outcome::Recorded(tape, limit));
+                }
+                if stop || limit {
+                    return Ok(Outcome::Recorded(tape, limit));
+                }
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+        Job::Play {
+            tape,
+            speed,
+            repeats,
+            ..
+        } => {
+            for pass in 1..=u32::MAX {
+                state.pass.store(pass, Relaxed);
+                let mut held = Vec::new();
+                let result = play_once(&mut device, &mut held, state, &tape, speed, instant);
+                let mut released = Ok(());
+                for action in held.into_iter().rev() {
+                    if let Err(e) = device.send(action) {
+                        released = Err(e);
+                    }
+                }
+                let complete = result?;
+                released?;
+                if !complete {
+                    return Ok(Outcome::Cancelled);
+                }
+                if pass == repeats {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+            Ok(Outcome::Finished)
+        }
+    }
+}
+
+fn trim_stop_click(tape: &mut Tape) {
+    if let Some(i) = tape.events.iter().rposition(|(_, a)| {
+        !matches!(
+            a,
+            Action::Move(..) | Action::Relative(..) | Action::Absolute(..)
+        )
+    }) && tape.events[i].1 == Action::Button(1, false)
+        && let Some(j) = tape.events[..i]
+            .iter()
+            .rposition(|(_, a)| *a == Action::Button(1, true))
+    {
+        tape.events.truncate(j);
+        tape.duration_ms = tape.events.last().map_or(0, |e| e.0);
+    }
+}
+
+fn track(held: &mut Vec<Action>, action: Action) {
+    if let Some((up, down)) = action.release() {
+        held.retain(|a| *a != up);
+        if down {
+            held.push(up);
+        }
+    }
+}
+
+fn scaled(ms: u32, percent: u32) -> Duration {
+    Duration::from_micros(u64::from(ms) * 100_000 / u64::from(percent))
+}
+
+fn play_once(
+    device: &mut Device,
+    held: &mut Vec<Action>,
+    state: &Progress,
+    tape: &Tape,
+    speed: u32,
+    instant: bool,
+) -> Result<bool> {
+    let offset = if instant {
+        tape.events.first().map_or(0, |e| e.0)
+    } else {
+        0
+    };
+    let start = Instant::now();
+    let mut pending = Vec::new();
+    for index in 0..=tape.events.len() {
+        let ms = tape.events.get(index).map_or_else(
+            || {
+                if instant {
+                    tape.events.last().map_or(0, |e| e.0)
+                } else {
+                    tape.duration_ms
+                }
+            },
+            |e| e.0,
+        );
+        let due = start + scaled(ms.saturating_sub(offset), speed);
+        loop {
+            if state.stop.load(Relaxed) || device.poll(&mut pending)? {
+                return Ok(false);
+            }
+            state.elapsed.store(
+                (start.elapsed().as_millis() * speed as u128 / 100).min(tape.duration_ms as u128)
+                    as u32,
+                Relaxed,
+            );
+            let delay = due.saturating_duration_since(Instant::now());
+            if delay.is_zero() {
+                break;
+            }
+            thread::sleep(delay.min(Duration::from_millis(8)));
+        }
+        if let Some(&(_, action)) = tape.events.get(index) {
+            device.send(action)?;
+            track(held, action);
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn repeat_key_down_needs_one_release() {
+        let mut held = Vec::new();
+        for action in [
+            Action::Key(65, false, true),
+            Action::Key(65, false, true),
+            Action::Button(1, true),
+            Action::Button(1, false),
+        ] {
+            track(&mut held, action);
+        }
+        assert_eq!(held, [Action::Key(65, false, false)]);
+    }
+    #[test]
+    fn speed_scales_absolute_deadlines() {
+        assert_eq!(scaled(750, 150), Duration::from_millis(500));
+        assert_eq!(scaled(MAX_MS, 25), Duration::from_secs(14400));
+    }
+    #[test]
+    fn stop_click_does_not_repeat() {
+        let mut tape = Tape::new();
+        tape.events = vec![
+            (3, Action::Move(1, 2)),
+            (4, Action::Button(1, true)),
+            (5, Action::Button(1, false)),
+        ];
+        trim_stop_click(&mut tape);
+        assert_eq!(tape.events.len(), 1);
+    }
+}
