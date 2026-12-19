@@ -1,0 +1,34 @@
+<!-- Made by Nordan -->
+# Security policy
+
+TaskCraft records keystrokes and replays them as real keyboard and mouse input. On Wayland it reads devices under `/dev/input/` and writes to `/dev/uinput`. A bug in recording, playback or the file format can leak typed text or send input the user did not expect. Do not open a public issue for a vulnerability.
+
+## Reporting a vulnerability
+
+Report it privately with the "Report a vulnerability" button on the Security tab of the TaskCraft repository on GitHub.
+
+If the Security tab has no such button, open an issue that only asks for a private way to send a report. Leave out every detail of the vulnerability and attach no files. Send the report once a private channel is agreed.
+
+Include these facts.
+
+- The TaskCraft version or commit.
+- The Windows build number, or the Linux distribution with X11 or the Wayland compositor and its version.
+- Steps to reproduce, or a proof of concept.
+- What happened, and what should have happened.
+
+If the report needs a `.taskcraft` file, record one with test text only. The file stores every keystroke in plain JSON. MIDI mappings also store keystrokes as plain text, so send them only with test keys.
+
+## Versions
+
+TaskCraft 0.1.0 is in development and has no release yet. Fixes go into the current code.
+
+## Scope
+
+These count as vulnerabilities.
+
+- A `.taskcraft` file that makes TaskCraft do something other than replay the actions stored in it, such as reading or writing other files or crashing in a way an attacker can control.
+- Recording that keeps capturing input after you stop it with `F10` or the Stop button.
+- Playback that `F10` cannot stop.
+- Keystrokes that end up anywhere other than memory or the file you save.
+
+A macro that types commands or clicks buttons when you play it is expected behaviour. The README warns about this and says to play only files you trust.
