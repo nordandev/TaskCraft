@@ -19,7 +19,6 @@
 
 <p align="center">
   <a href="https://windowcraft.dev"><b>windowcraft.dev</b></a> ·
-  <a href="https://github.com/nordandev/TaskCraft">TaskCraft on GitHub</a> ·
   <a href="https://github.com/nordandev/WindowCraft">WindowCraft on GitHub</a> ·
   <a href="#shortcuts">Shortcuts</a> ·
   <a href="#platforms">Platforms</a> ·
