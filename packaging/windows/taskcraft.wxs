@@ -35,6 +35,10 @@
       <Component Id="Application" Guid="A2724120-8966-4442-B058-E034B23CAEC1" Win64="yes">
         <RegistryValue Root="HKLM" Key="Software\Nordan.TaskCraft" Name="Version"
                        Value="$(var.Version)" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Nordan.TaskCraft" Name="Executable"
+                       Value="[#TaskCraftExe]" Type="string" />
+        <RegistryValue Root="HKLM" Key="Software\Nordan.TaskCraft" Name="Bundle"
+                       Value="[TCBUNDLEKEY]" Type="string" />
         <File Id="TaskCraftExe" Source="$(var.Binary)" Name="TaskCraft.exe" KeyPath="yes">
           <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="TaskCraft"
                     Description="Record and play mouse and keyboard macros"

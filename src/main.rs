@@ -82,6 +82,7 @@ enum Control {
     Undo,
     Open,
     Save,
+    Clear,
     Settings,
     Theme(bool),
     Source,
@@ -151,6 +152,11 @@ struct App {
 impl App {
     fn boot() -> (Self, Task<Message>) {
         let mut app = Self::with_preferences(Preferences::load());
+        #[cfg(windows)]
+        if std::env::args_os().nth(1).is_some_and(|arg| arg == "--update-failed") {
+            app.update_failed();
+            return (app, Task::none());
+        }
         let check = app.sync_updates();
         (app, check)
     }
@@ -260,7 +266,7 @@ impl App {
             );
         }
         if c == Release {
-            return matches!(self.updates, updates::Status::Available(_));
+            return self.prefs.check_updates && self.updates == updates::Status::InstallFailed;
         }
         if self.pads.visible {
             return match c {
@@ -277,7 +283,7 @@ impl App {
             };
         }
         match c {
-            Play | Save => !self.tape.events.is_empty(),
+            Play | Save | Clear => !self.tape.events.is_empty(),
             Slower => self.speed > 0,
             Faster => self.speed + 1 < SPEEDS.len(),
             More => self.repeats + 1 < REPEATS.len(),
@@ -347,6 +353,7 @@ impl App {
                     Release,
                     Open,
                     Save,
+                    Clear,
                     Midi,
                     Settings,
                     Theme(!self.prefs.dark),
@@ -418,6 +425,7 @@ impl App {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
+        let task = Task::batch([task, self.advance_update()]);
         if self.closing || !self.enabled(Control::Record) {
             if self.keys.iter().any(Option::is_some) {
                 self.release_keys();
@@ -443,6 +451,49 @@ impl App {
             });
         }
         Task::batch(tasks)
+    }
+
+    fn can_update(&self) -> bool {
+        self.prefs.check_updates
+            && !self.closing
+            && !self.dirty
+            && !self.pads.dirty
+            && self.session.is_none()
+            && self.confirm.is_none()
+            && self.editor.is_none()
+            && !self.pads.learning
+            && self.pads.pending.is_none()
+    }
+
+    fn advance_update(&mut self) -> Task<Message> {
+        use updates::Status;
+        if !self.can_update() {
+            return Task::none();
+        }
+        match &self.updates {
+            Status::Available(asset) => {
+                let download = updates::download(self.check_id, asset.clone());
+                self.updates = Status::Downloading;
+                return download;
+            }
+            Status::Ready(package) => {
+                let package = Arc::clone(package);
+                self.release_keys();
+                if package.install().is_ok() {
+                    self.closing = true;
+                    return iced::exit();
+                }
+                self.update_failed();
+            }
+            _ => (),
+        }
+        Task::none()
+    }
+
+    fn update_failed(&mut self) {
+        self.updates = updates::Status::InstallFailed;
+        self.error = true;
+        self.notice = "Update failed. Check your connection and folder permissions.".into();
     }
 
     fn sync_updates(&mut self) -> Task<Message> {
@@ -486,8 +537,14 @@ impl App {
                 return Task::none();
             }
             Message::Checked(id, status) => {
-                if self.check_id == id && self.updates == updates::Status::Checking {
-                    self.updates = status;
+                if self.check_id == id
+                    && matches!(self.updates, updates::Status::Checking | updates::Status::Downloading)
+                {
+                    if status == updates::Status::InstallFailed {
+                        self.update_failed();
+                    } else {
+                        self.updates = status;
+                    }
                 }
                 return Task::none();
             }
@@ -642,7 +699,7 @@ impl App {
                 self.focus = Some(Cancel);
                 return Task::none();
             }
-            Open | Record if dirty => {
+            Open | Record | Clear if dirty => {
                 self.confirm = Some(action);
                 self.focus = Some(Cancel);
                 return Task::none();
@@ -652,12 +709,7 @@ impl App {
         self.notice.clear();
         self.error = false;
         match action {
-            Release => {
-                if let Err(e) = updates::open() {
-                    self.error = true;
-                    self.notice = e.to_string();
-                }
-            }
+            Release => return self.sync_updates(),
             Settings => {
                 self.editor = Some(Editor::new(self.prefs));
                 self.focus = None;
@@ -689,6 +741,13 @@ impl App {
             }
             Midi | Scan | NextPort | Connect | Learn | Assign | PreviousPad | NextPad | Remove
             | Undo => return self.pad_action(action),
+            Clear => {
+                self.release_keys();
+                self.playback_output = None;
+                self.tape = Arc::new(Tape::new());
+                self.name = "No recording".into();
+                self.dirty = false;
+            }
             Save | Open => {
                 self.release_keys();
                 let result = if self.pads.visible {
@@ -1044,6 +1103,41 @@ mod tests {
     }
 
     #[test]
+    fn automatic_updates_wait_for_idle_and_saved_changes() {
+        let mut app = App::new();
+        assert!(app.can_update());
+        app.dirty = true;
+        assert!(!app.can_update());
+        app.dirty = false;
+        app.pads.dirty = true;
+        assert!(!app.can_update());
+        app.pads.dirty = false;
+        let _ = app.handle(Message::Press(Control::Settings));
+        assert!(!app.can_update());
+        let _ = app.handle(Message::Press(Control::Cancel));
+        assert!(app.can_update());
+        app.session = Some(Session {
+            progress: Default::default(),
+            started: time::Instant::now(),
+            recording: true,
+            countdown: false,
+            worker: std::thread::spawn(|| Ok(Outcome::Finished)),
+        });
+        assert!(!app.can_update());
+        app.session.as_mut().unwrap().recording = false;
+        assert!(!app.can_update());
+        app.finish();
+        assert!(app.can_update());
+        app.updates = updates::Status::Downloading;
+        let id = app.check_id;
+        app.prefs.check_updates = false;
+        let _ = app.sync_updates();
+        let _ = app.handle(Message::Checked(id, updates::Status::InstallFailed));
+        assert_eq!(app.updates, updates::Status::Off);
+        assert!(!app.can_update());
+    }
+
+    #[test]
     fn play_requires_a_macro_and_no_confirmation() {
         let mut app = App::new();
         assert!(!app.enabled(Control::Play));
@@ -1053,6 +1147,59 @@ mod tests {
         assert!(app.enabled(Control::Play));
         app.confirm = Some(Control::Record);
         assert!(!app.enabled(Control::Play));
+    }
+
+    #[test]
+    fn clear_resets_the_recorder_and_keeps_midi_bindings() {
+        use Control::*;
+        let mut app = App::new();
+        assert!(!app.enabled(Clear));
+        let tape = Arc::make_mut(&mut app.tape);
+        tape.duration_ms = 80;
+        tape.events.push((80, Action::Move(1, 1)));
+        app.name = "Example.taskcraft".into();
+        app.notice = "Macro saved.".into();
+        app.pads.bindings.push(midi::Binding {
+            pad: serde_json::from_str(r#"{"channel":1,"cc":false,"number":60}"#).unwrap(),
+            name: app.name.clone(),
+            tape: app.tape.clone(),
+        });
+        app.pads.dirty = true;
+        app.pads.visible = true;
+        assert!(!app.enabled(Clear));
+        app.pads.visible = false;
+        app.keys[Binding::Play as usize] = Some(Err(()));
+        let _ = app.handle(Message::Press(Clear));
+        assert!(app.confirm.is_none());
+        assert!(app.keys[Binding::Play as usize].is_none());
+        assert_eq!(app.name, "No recording");
+        assert_eq!(app.tape.duration_ms, 0);
+        assert!(app.tape.events.is_empty() && app.notice.is_empty());
+        assert!(!app.enabled(Play) && !app.enabled(Save) && !app.enabled(Clear));
+        assert!(app.enabled(Record));
+        assert!(app.pads.dirty);
+        assert_eq!(app.pads.bindings[0].tape.events.len(), 1);
+    }
+
+    #[test]
+    fn clear_requires_confirmation_for_unsaved_recordings() {
+        use Control::*;
+        let mut app = App::new();
+        Arc::make_mut(&mut app.tape)
+            .events
+            .push((0, Action::Move(1, 1)));
+        app.dirty = true;
+        app.name = "Unsaved recording".into();
+        let _ = app.handle(Message::Press(Clear));
+        assert_eq!(app.confirm, Some(Clear));
+        assert_eq!(app.focus, Some(Cancel));
+        let _ = app.handle(Message::Press(Cancel));
+        assert!(app.dirty && app.enabled(Play));
+        assert_eq!(app.name, "Unsaved recording");
+        let _ = app.handle(Message::Press(Clear));
+        let _ = app.handle(Message::Press(Discard));
+        assert!(!app.dirty && app.confirm.is_none());
+        assert!(app.tape.events.is_empty());
     }
 
     #[test]

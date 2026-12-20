@@ -1,7 +1,7 @@
 # Made by Nordan
 [package]
 name = "taskcraft"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2024"
 authors = ["Nordan"]
 license = "MIT"
@@ -9,6 +9,7 @@ description = "Mouse and keyboard macro recorder for Windows and Linux"
 repository = "https://github.com/nordandev/TaskCraft"
 
 [dependencies]
+aws-lc-rs = { version = "1", default-features = false, features = ["non-fips"] }
 midir = "0.11"
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "tokio", "crisp", "image-without-codecs"] }
 serde = { version = "1", features = ["derive", "rc"] }
@@ -19,6 +20,8 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 semver = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
 alsa = "0.12"
 iced = { version = "0.14", default-features = false, features = ["x11", "wayland"] }
 rfd = { version = "0.17", default-features = false, features = ["wayland"] }

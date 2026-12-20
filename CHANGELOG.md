@@ -1,6 +1,17 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 0.3.0 - 2026-12-20
+
+- Click the eraser next to Save to clear the current macro. TaskCraft asks before discarding an unsaved recording. Saved files and MIDI pad assignments stay unchanged.
+- Auto-update replaces Update checks in Settings and uses the existing `check_updates` preference, which stays on by default.
+- TaskCraft downloads the package matching your installation, checks its size and SHA-256 hash against GitHub's release metadata, waits until recording and playback are idle and all changes are saved, installs the update and restarts.
+- Users on 0.2.1 need to upgrade to 0.3.0 manually once to get automatic updates for later releases.
+- Windows Setup and MSI installers record the executable path and installer type in `HKLM\Software\Nordan.TaskCraft` so the updater picks the matching package.
+- Click Retry in the header if the download or verification fails.
+
+See the [0.3.0 release notes](docs/RELEASE-NOTES-0.3.0.md) for details.
+
 ## 0.2.1 - 2026-12-20
 
 In Settings, choose whether to record the keyboard, mouse or both. Auto trim can remove pauses at the start and end of new recordings.

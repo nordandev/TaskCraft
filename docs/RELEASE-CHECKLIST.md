@@ -1,6 +1,18 @@
 <!-- Made by Nordan -->
 # TaskCraft release checklist
 
+## 0.3.0
+
+All 47 tests passed on Windows x64 in debug and release builds. On Arch Linux x86_64 under Wayland, 46 passed and one TinyTask test was ignored. With the X11 backend selected, all 47 passed without a live X11 desktop. Clippy passed on Windows x64, Windows ARM64 and Linux x86_64.
+
+In WCTest, keyboard navigation activated Clear on an unsaved recording. Cancel kept the recording and Discard cleared it. The MSI and Setup update scripts upgraded from 0.2.1 to local 0.3.0 packages and verified the version, installed executable hash, restart and removal.
+
+Windows portable updates were tested by simulating an older version so the updater downloaded and started the public 0.2.1 portable package. Linux updates were simulated in offline ArchTest with local copies of the official 0.2.1 AppImage and `.tar.gz` packages. In both runs, the updated AppImage and binary matched the source package and restarted.
+
+On Arch Linux under Wayland, the 0.3.0 AppImage recorded four events. Cancel kept the recording and Discard cleared it. The executables in the AppImage and archive matched the release build. Installation and removal in a temporary home directory left only the test macro and MIDI set.
+
+For both Windows architectures, Setup contained the standalone MSI and the MSI contained the matching portable executable. ARM64 hardware and a physical MIDI controller were not tested.
+
 ## 0.2.1
 
 All 43 tests passed on Windows x64 in debug and release builds. On Arch Linux x86_64 under Hyprland, 41 passed and the external TinyTask fixture was skipped. All 42 passed with the X11 backend selected. This run did not use a live X11 desktop. Clippy passed on Windows x64, Windows ARM64 and Linux x86_64.
@@ -51,7 +63,7 @@ All 26 tests passed on Windows and Arch Linux under X11, including the optional 
 2. Run `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --release --locked` on each target.
 3. For the optional import test, download [anivers-farm.rec](https://github.com/TinyTaskEditor/Tinytask-Macro-Editor/blob/main/fixtures/anivers-farm.rec). Check that `git hash-object` returns `60c548dfe4ca07917f841f00eea5f264e9aff06d`. Set `TASKCRAFT_REC_SAMPLE` to the file path on Windows or X11 and run `cargo test --release --locked tiny_task_external_recording -- --ignored`. This test only reads the file.
 4. Run `cargo build --release --locked` after the tests. Keep the two x86_64 builds separate.
-5. Test recording and playback in a disposable desktop session. Check F8, F9 and F10 from another window. Try each countdown separately. Disable update checks, save, reopen and check that the choice persists. Import small macros with known output. Test the installer twice and confirm removal leaves saved macros and pad sets intact.
+5. Test recording and playback in a disposable desktop session. Check F8, F9 and F10 from another window. Try each countdown separately. Disable Auto-update, save, reopen and check that the choice persists. Test Clear on saved and unsaved macros. Import small macros with known output. Test the installer twice and confirm removal leaves saved macros and pad sets intact.
 
 ## Packages
 
@@ -63,4 +75,4 @@ All 26 tests passed on Windows and Arch Linux under X11, including the optional 
 
 ## Publish
 
-Merge the reviewed files into main and push the release tag. Upload the eight packages, third-party notices and checksums with the release notes. Download the published files and verify their hashes against the local copies.
+Merge the reviewed files into main and push a plain version tag without a `v` prefix, for example `0.3.0`. Upload the eight packages, third-party notices and checksums with the release notes. Download the published files and verify their hashes and GitHub release asset digests against the local copies.

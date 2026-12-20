@@ -238,18 +238,15 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let header = row![
         image(&app.icons.logo).width(32).height(32),
         text("TaskCraft").font(BOLD).size(19),
-        if let updates::Status::Available(version) = &app.updates {
-            app.action_button(
-                Release,
-                text(short(&format!("Get {version}"), 14)).size(12).into(),
-                116,
-                false,
-            )
-        } else {
-            text(env!("CARGO_PKG_VERSION"))
-                .size(12)
-                .color(colors.dim)
-                .into()
+        match app.updates {
+            updates::Status::InstallFailed if app.prefs.check_updates => {
+                app.control(Release, "Retry", "", 80)
+            }
+            updates::Status::Downloading => text("Updating").size(12).color(colors.focus).into(),
+            updates::Status::Available(_) | updates::Status::Ready(_) => {
+                text("Pending").size(12).color(colors.dim).into()
+            }
+            _ => text(env!("CARGO_PKG_VERSION")).size(12).color(colors.dim).into(),
         },
         Space::new().width(Fill),
         app.icon_button(
@@ -270,6 +267,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 "Save macro"
             }
         ),
+        (!app.pads.visible).then(|| app.icon_button(Clear, &toolbar.clear, "Clear current macro")),
         app.icon_button(
             Midi,
             &toolbar.midi,
@@ -610,9 +608,9 @@ fn settings_panel<'a>(
     let c = app.palette();
     if editor.consent {
         let prompt = column![
-            text("Check for updates?").size(19).font(BOLD),
-            text("After you save, TaskCraft will ask GitHub for the latest version now and each time it starts.").size(14),
-            text("TaskCraft sends no recordings or telemetry. You choose whether to download an update.").size(13).color(c.dim),
+            text("Install updates automatically?").size(19).font(BOLD),
+            text("TaskCraft will check GitHub when you save and each time it starts.").size(14),
+            text("It will install new versions and restart when recording or playback stops and all changes are saved.").size(13).color(c.dim),
             Space::new().height(Fill),
             row![
                 Space::new().width(Fill),
@@ -657,8 +655,9 @@ fn settings_panel<'a>(
         updates::Status::Off => "",
         updates::Status::Checking => "Checking",
         updates::Status::Current => "Current",
-        updates::Status::Available(_) => "Update",
-        updates::Status::Failed => "Failed",
+        updates::Status::Available(_) | updates::Status::Ready(_) => "Pending",
+        updates::Status::Downloading => "Updating",
+        updates::Status::Failed | updates::Status::InstallFailed => "Failed",
     };
     let source = match app.prefs.source {
         settings::InputSource::Both => "Both",
@@ -696,7 +695,7 @@ fn settings_panel<'a>(
         ]
         .spacing(16),
         row![
-            switch(app, editor, Updates, "Update checks", status),
+            switch(app, editor, Updates, "Auto-update", status),
             switch(app, editor, Sounds, "Sounds", ""),
         ]
         .spacing(16),

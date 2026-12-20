@@ -8,6 +8,7 @@ struct Variant {
     open: &'static [u8],
     midi: &'static [u8],
     save: &'static [u8],
+    clear: &'static [u8],
     settings: &'static [u8],
     sun: &'static [u8],
     moon: &'static [u8],
@@ -22,6 +23,7 @@ macro_rules! variant {
             open: include_bytes!(concat!(env!("OUT_DIR"), "/open-", $small, ".rgba")),
             midi: include_bytes!(concat!(env!("OUT_DIR"), "/midi-", $small, ".rgba")),
             save: include_bytes!(concat!(env!("OUT_DIR"), "/save-", $small, ".rgba")),
+            clear: include_bytes!(concat!(env!("OUT_DIR"), "/clear-", $small, ".rgba")),
             settings: include_bytes!(concat!(env!("OUT_DIR"), "/settings-", $small, ".rgba")),
             sun: include_bytes!(concat!(env!("OUT_DIR"), "/sun-", $small, ".rgba")),
             moon: include_bytes!(concat!(env!("OUT_DIR"), "/moon-", $small, ".rgba")),
@@ -53,6 +55,7 @@ pub struct Icons {
 pub struct Toolbar {
     pub open: Handle,
     pub save: Handle,
+    pub clear: Handle,
     pub midi: Handle,
     pub settings: Handle,
     pub sun: Handle,
@@ -73,6 +76,7 @@ impl Icons {
             Toolbar {
                 open: tinted(v.open),
                 save: tinted(v.save),
+                clear: tinted(v.clear),
                 midi: tinted(v.midi),
                 settings: tinted(v.settings),
                 sun: tinted(v.sun),
@@ -104,7 +108,9 @@ fn icons_match_monitor_scale() {
         let pixels = (v.size * v.size) as usize;
         assert_eq!(v.logo.len(), pixels * 16);
         assert_eq!(v.caption.len(), pixels * 4);
-        for icon in [v.logo, v.caption, v.open, v.save, v.settings, v.sun, v.moon] {
+        for icon in [
+            v.logo, v.caption, v.open, v.save, v.clear, v.settings, v.sun, v.moon,
+        ] {
             assert_eq!(icon[3], 0);
             assert!(
                 icon.as_chunks::<4>()
@@ -115,6 +121,7 @@ fn icons_match_monitor_scale() {
         }
         assert_eq!(v.open.len(), pixels * 4);
         assert_eq!(v.save.len(), pixels * 4);
+        assert_eq!(v.clear.len(), pixels * 4);
         assert_eq!(v.sun.len(), pixels * 4);
         assert_eq!(v.moon.len(), pixels * 4);
     }

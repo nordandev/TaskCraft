@@ -21,7 +21,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-Each run checks the code for the current target. If your change touches `src/linux.rs`, `src/x11.rs`, `src/wayland.rs`, `src/wayland_input.rs` or `src/kwin.rs`, run the checks on Linux. If it touches `src/windows.rs`, run them on Windows. Say in the pull request where you ran them and where you did not.
+Each run checks the code for the current target. If your change touches `src/linux.rs`, `src/x11.rs`, `src/wayland.rs`, `src/wayland_input.rs`, `src/kwin.rs` or `src/updates/linux.rs`, run the checks on Linux. If it touches `src/windows.rs` or `src/updates/windows.rs`, run them on Windows. Say in the pull request where you ran them and where you did not.
 
 Format only the lines you changed. The repository has no `rustfmt.toml`.
 
@@ -37,6 +37,6 @@ Recording and playback on a real desktop are tested by hand. Describe in the pul
 
 Keep one change per pull request. If the change touches the `.taskcraft` format, say whether files saved by the previous code still open.
 
-TaskCraft collects no telemetry. Its only network request is the startup check against GitHub's latest release API, which users can turn off in Settings > Update checks > Save. It never downloads updates automatically. See [PRIVACY.md](PRIVACY.md) for the network and local storage rules. Document any new files or registry keys in the pull request and remove them on uninstall. Keep user macros and MIDI sets intact.
+TaskCraft collects no telemetry. Its only network requests are the startup update check and verified release asset download from GitHub, which users can turn off in Settings > Auto-update > Save. See [PRIVACY.md](PRIVACY.md) for the network, redirect and local storage rules. Document any new files or registry keys in the pull request and remove them on uninstall. Keep user macros and MIDI sets intact.
 
 Do not attach `.taskcraft` files with real typing to issues or pull requests. The file stores every keystroke in plain JSON. Record a short sample with test text instead. MIDI mappings also store keystrokes as plain text, so share them only with test keys.

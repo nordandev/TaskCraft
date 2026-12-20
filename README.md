@@ -14,7 +14,7 @@
   <a href="#windows"><img alt="Windows x64 and ARM64" src="https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-2f7bf5?style=flat-square"></a>
   <a href="#platforms"><img alt="Linux X11 and Wayland" src="https://img.shields.io/badge/Linux-X11%20%7C%20Wayland-2f7bf5?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square"></a>
-  <a href="https://github.com/nordandev/TaskCraft/releases/tag/0.2.1"><img alt="TaskCraft 0.2.1" src="https://img.shields.io/badge/release-0.2.1-007ec6?style=flat-square"></a>
+  <a href="https://github.com/nordandev/TaskCraft/releases/tag/0.3.0"><img alt="TaskCraft 0.3.0" src="https://img.shields.io/badge/release-0.3.0-007ec6?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -52,17 +52,17 @@
 
 ## Installation
 
-Download [TaskCraft 0.2.1](https://github.com/nordandev/TaskCraft/releases/tag/0.2.1). You can check your download against `SHA256SUMS.txt` on the release page.
+Download [TaskCraft 0.3.0](https://github.com/nordandev/TaskCraft/releases/tag/0.3.0). You can check your download against `SHA256SUMS.txt` on the release page. If you are on 0.2.1, upgrade to 0.3.0 manually once to get automatic updates for later releases.
 
 ### Windows
 
-Choose x64 for Intel or AMD processors and ARM64 for Windows on Arm. If you installed 0.1.0 or 0.1.1, close TaskCraft and uninstall it from Settings > Apps > Installed apps before running the 0.2.1 installer. Skip this step if you used a portable copy.
+Choose x64 for Intel or AMD processors and ARM64 for Windows on Arm. If you installed 0.1.0 or 0.1.1, close TaskCraft and uninstall it from Settings > Apps > Installed apps before running the 0.3.0 installer. Skip this step if you used a portable copy.
 
 | Download | x64 | ARM64 |
 | :--- | :--- | :--- |
-| Setup wizard | [Setup EXE](https://github.com/nordandev/TaskCraft/releases/download/0.2.1/TaskCraft-0.2.1-x64-setup.exe) | [Setup EXE](https://github.com/nordandev/TaskCraft/releases/download/0.2.1/TaskCraft-0.2.1-arm64-setup.exe) |
-| Windows Installer | [MSI](https://github.com/nordandev/TaskCraft/releases/download/0.2.1/TaskCraft-0.2.1-x64.msi) | [MSI](https://github.com/nordandev/TaskCraft/releases/download/0.2.1/TaskCraft-0.2.1-arm64.msi) |
-| Run without installing | [Portable EXE](https://github.com/nordandev/TaskCraft/releases/download/0.2.1/TaskCraft-0.2.1-x64-portable.exe) | [Portable EXE](https://github.com/nordandev/TaskCraft/releases/download/0.2.1/TaskCraft-0.2.1-arm64-portable.exe) |
+| Setup wizard | [Setup EXE](https://github.com/nordandev/TaskCraft/releases/download/0.3.0/TaskCraft-0.3.0-x64-setup.exe) | [Setup EXE](https://github.com/nordandev/TaskCraft/releases/download/0.3.0/TaskCraft-0.3.0-arm64-setup.exe) |
+| Windows Installer | [MSI](https://github.com/nordandev/TaskCraft/releases/download/0.3.0/TaskCraft-0.3.0-x64.msi) | [MSI](https://github.com/nordandev/TaskCraft/releases/download/0.3.0/TaskCraft-0.3.0-arm64.msi) |
+| Run without installing | [Portable EXE](https://github.com/nordandev/TaskCraft/releases/download/0.3.0/TaskCraft-0.3.0-x64-portable.exe) | [Portable EXE](https://github.com/nordandev/TaskCraft/releases/download/0.3.0/TaskCraft-0.3.0-arm64-portable.exe) |
 
 Use either Setup or MSI. Both install TaskCraft in `Program Files\TaskCraft` for all users. Each Windows account has its own settings. Open Start and type `TaskCraft` to launch it. To uninstall, close TaskCraft and remove it from Settings > Apps > Installed apps. This removes preferences from all user profiles and keeps saved macros and MIDI sets.
 
@@ -70,17 +70,17 @@ Use either Setup or MSI. Both install TaskCraft in `Program Files\TaskCraft` for
 
 TaskCraft uses ALSA for MIDI and sound cues, and the desktop portal for file dialogs. On Arch Linux, check that you have `alsa-lib`, `libxkbcommon`, `xdg-desktop-portal` and a portal backend with a file picker, for example `xdg-desktop-portal-gtk`. X11 also needs `libxkbcommon-x11`, XInput and XTEST. See [Wayland and Hyprland](#wayland-and-hyprland) for input permissions.
 
-Download the [AppImage](https://github.com/nordandev/TaskCraft/releases/download/0.2.1/TaskCraft-0.2.1-linux-x86_64.AppImage) and open a terminal in the download folder.
+Download the [AppImage](https://github.com/nordandev/TaskCraft/releases/download/0.3.0/TaskCraft-0.3.0-linux-x86_64.AppImage) and open a terminal in the download folder.
 
 ```sh
-chmod +x TaskCraft-0.2.1-linux-x86_64.AppImage
-./TaskCraft-0.2.1-linux-x86_64.AppImage
+chmod +x TaskCraft-0.3.0-linux-x86_64.AppImage
+./TaskCraft-0.3.0-linux-x86_64.AppImage
 ```
 
-If your system cannot mount an AppImage, download the [archive](https://github.com/nordandev/TaskCraft/releases/download/0.2.1/TaskCraft-0.2.1-linux-x86_64.tar.gz). Extract it into an empty folder.
+If your system cannot mount an AppImage, download the [archive](https://github.com/nordandev/TaskCraft/releases/download/0.3.0/TaskCraft-0.3.0-linux-x86_64.tar.gz). Extract it into an empty folder.
 
 ```sh
-tar -xzf TaskCraft-0.2.1-linux-x86_64.tar.gz
+tar -xzf TaskCraft-0.3.0-linux-x86_64.tar.gz
 ./taskcraft
 ```
 
@@ -104,7 +104,9 @@ Mouse positions are screen coordinates. On Wayland, import keyboard actions and 
 
 ## Shortcuts
 
-Click the gear to open Settings. Click or drag the theme switch at the top to choose Dark or Light. To change a shortcut, click it and press the new keys. Click Save to keep your changes. To restore the defaults, click Reset defaults and then Save. This keeps your choice for update checks.
+Click the gear to open Settings. Click or drag the theme switch at the top to choose Dark or Light. To change a shortcut, click it and press the new keys. Click Save to keep your changes. To restore the defaults, click Reset defaults and then Save. This keeps your choice for automatic updates.
+
+Click the eraser next to Save ("Clear current macro") to clear the recorder. TaskCraft asks before discarding an unsaved macro. Saved files and MIDI pad assignments stay unchanged.
 
 In Settings, click the button next to Capture to cycle through Both, Keyboard and Mouse. Both is the default. Keyboard ignores mouse input. Mouse ignores keystrokes except the Stop shortcut. Turn on Auto trim to remove the pauses before the first recorded action and after the last one. It keeps key holds and pauses between actions. Both options apply to new recordings only.
 
@@ -150,7 +152,7 @@ TaskCraft uses the Wayland window backend when a Wayland display is available. I
 
 - Recording and global shortcuts need read access to a keyboard under `/dev/input/`. Mouse recording also needs read access to the mouse event device.
 - Playback needs read and write access to `/dev/uinput`. TaskCraft leaves device permissions unchanged. Run it as your regular user.
-- On KDE Plasma, mouse recording uses a temporary KWin script over the local session bus to read screen positions after pointer acceleration. This needs KWin scripting access and is skipped in Keyboard mode. Keep the same display layout and scaling for playback. If an older macro misses its target, record it again in 0.2.1.
+- On KDE Plasma, mouse recording uses a temporary KWin script over the local session bus to read screen positions after pointer acceleration. This needs KWin scripting access and is skipped in Keyboard mode. Keep the same display layout and scaling for playback. If an older macro misses its target, record it again in 0.2.1 or later.
 - For relative recordings, put the pointer at the original starting position before pressing `F9`. Other Wayland desktops still use relative movement for most mice. Pointer acceleration can change where the cursor lands. Touchpad gestures are unsupported.
 - The focused app can also receive your Record, Play and Stop shortcuts. Choose keys that the app does not use. Stop recording before locking your screen or switching users.
 
@@ -158,7 +160,9 @@ TaskCraft uses the Wayland window backend when a Wayland display is available. I
 
 TaskCraft collects no telemetry. Recordings stay in memory until you save them.
 
-By default, TaskCraft checks GitHub for updates at startup. GitHub sees your IP address and the request headers. TaskCraft sends no macros or settings and never downloads updates automatically. To turn off the check, open Settings, turn off Update checks and click Save. See the [privacy policy](PRIVACY.md) for details.
+By default, TaskCraft checks GitHub for updates at startup. When a newer stable release is available, it downloads the matching package, checks its SHA-256 hash against GitHub's release metadata, installs it once TaskCraft is idle and all changes are saved, and restarts.
+
+Setup and MSI updates ask Windows for administrator permission. Portable Windows copies, Linux AppImages and Linux `.tar.gz` binaries need write permission to the folder that holds the file. GitHub sees your IP address and the request headers. TaskCraft sends no macros or settings. To turn off automatic updates, open Settings, turn off Auto-update and click Save. See the [privacy policy](PRIVACY.md) for details.
 
 TaskCraft stores your preferences in `%LOCALAPPDATA%\dev.nordan.TaskCraft.json` on Windows and `$XDG_CONFIG_HOME/dev.nordan.TaskCraft.json` on Linux. If `XDG_CONFIG_HOME` is unset or relative, it uses `~/.config`.
 

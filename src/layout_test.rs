@@ -114,9 +114,11 @@ fn compact_layout_fits_both_themes() {
 }
 
 #[test]
-fn toolbar_tooltips_work_even_when_save_is_disabled() {
-    let app = App::new();
+fn toolbar_tooltips_work_with_an_update_and_disabled_buttons() {
+    let mut app = App::new();
+    app.updates = updates::Status::InstallFailed;
     assert!(!app.enabled(Control::Save));
+    assert!(!app.enabled(Control::Clear));
     let renderer = Renderer::new(ui::MONO, Pixels(16.0));
     let viewport = iced::Rectangle::with_size(Size::new(464., 296.));
     let mut root = app.view();
@@ -129,8 +131,9 @@ fn toolbar_tooltips_work_even_when_save_is_disabled() {
     let layout = Layout::new(&node);
     let header = layout.children().next().unwrap().children().next().unwrap();
     let buttons: Vec<_> = header.children().skip(4).collect();
-    assert_eq!(buttons.len(), 4);
+    assert_eq!(buttons.len(), 5);
     for button in buttons {
+        assert_eq!(button.bounds().size(), Size::new(30., 30.));
         let cursor = iced::mouse::Cursor::Available(button.bounds().center());
         for after_delay in [false, true] {
             if after_delay {
