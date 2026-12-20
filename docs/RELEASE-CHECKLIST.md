@@ -1,6 +1,24 @@
 <!-- Made by Nordan -->
 # TaskCraft release checklist
 
+## 0.2.1
+
+All 43 tests passed on Windows x64 in debug and release builds. On Arch Linux x86_64 under Hyprland, 41 passed and the external TinyTask fixture was skipped. All 42 passed with the X11 backend selected. This run did not use a live X11 desktop. Clippy passed on Windows x64, Windows ARM64 and Linux x86_64.
+
+The AppImage recorded and played a four-event macro with Sounds off by default. After enabling Sounds in Settings, the output from a virtual ALSA device matched the PCM samples in all five WAV files. This test did not use speakers.
+
+On Windows 11 build 26300, typing `kl` with TaskCraft in focus recorded four events. F9 typed `kl` in the Run dialog. In Keyboard mode with Auto trim on, the tester typed Shift+A in TaskCraft, B on the desktop and C back in TaskCraft. The recording had eight events in 1.6 seconds. Playback typed `Abc` once. The mouse clicks that changed focus stayed out of the macro.
+
+On Arch Linux with KWin 6.8.4 on Wayland, a test of the recording and playback code read back all three expected cursor positions. On Hyprland, the AppImage recorded four events with F6 and Ctrl+F8. Ctrl+F7 played them back. Installation and removal in a temporary home kept the test macro and MIDI set. The Linux executables in both packages matched the release build.
+
+On Hyprland, the 0.2.1 AppImage showed Failed under Update checks without a network connection. After a restart with network access it showed Current. The test did not cover opening a newer release in a browser.
+
+The final Windows x64 packages passed 34 checks in WCTest. The silent MSI upgrade from 0.2.0 preserved the preferences file. After each silent installation with Setup or MSI, the app opened from the Start shortcut and closed normally. Removal cleared preferences, preserved the test macro and MIDI set, and left PATH unchanged. Earlier builds also blocked a conflicting 0.1.1 install.
+
+The x64 and ARM64 Setup files contained the standalone MSIs. Each MSI contained the matching portable executable. SHA-256 checks passed for all eight packages and the third-party notices.
+
+CachyOS, ARM64 hardware, interactive installation and a physical MIDI controller have not been tested for 0.2.1.
+
 ## 0.2.0
 
 All 33 tests passed on Windows x64 and Arch Linux x86_64 under X11. On Hyprland, 32 passed. The external TinyTask recording needs screen coordinates, so it ran only on Windows and X11. Clippy passed for Windows x64 and the Linux x86_64 cross-target.
@@ -39,7 +57,7 @@ All 26 tests passed on Windows and Arch Linux under X11, including the optional 
 
 - On Windows, use PowerShell 5.1, Node.js, the MSVC x64 and ARM64 build tools and the Rust target `aarch64-pc-windows-msvc`. The ARM64 build also needs `clang-cl` for `aws-lc-sys`. If Visual Studio cannot find it, point `CC_aarch64_pc_windows_msvc` at the LLVM executable. Run `.\packaging\windows\build.ps1` from the repository root. The script verifies the WiX archive and writes Setup, MSI and portable files for both architectures to `dist/`. Use `-Architecture x64` for an x64 build alone.
 - For each architecture, extract the MSI from Setup and compare it with the standalone MSI. Compare the installed executable with the portable EXE. In a Windows VM, test Start search, removal from Installed apps and silent installation. Check the shared Start shortcut and the installation path under Program Files. Removal should clear the preferences in each profile, keep saved macros and MIDI sets, and leave the user PATH unchanged.
-- On Linux, download the [x86_64 AppImage runtime](https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64) to `target/runtime-x86_64`. The SHA-256 used for 0.2.0 was `617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46`. Review any runtime change before packaging.
+- On Linux, download the [x86_64 AppImage runtime](https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64) to `target/runtime-x86_64`. The SHA-256 used for 0.2.1 was `617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46`. Review any runtime change before packaging.
 - From the repository root, run `cargo run --manifest-path packaging/Cargo.toml --release --locked -- target/release/taskcraft`. For a cross-build, pass the target-specific executable path. The tool writes the AppImage and tarball to `dist/`.
 - Extract each package and compare its executable with the build. Run the AppImage directly. Write SHA-256 hashes for all eight packages and `THIRD-PARTY-NOTICES.md` to `SHA256SUMS.txt`.
 

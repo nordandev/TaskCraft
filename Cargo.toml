@@ -1,7 +1,7 @@
 # Made by Nordan
 [package]
 name = "taskcraft"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 authors = ["Nordan"]
 license = "MIT"
@@ -19,9 +19,11 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 semver = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+alsa = "0.12"
 iced = { version = "0.14", default-features = false, features = ["x11", "wayland"] }
 rfd = { version = "0.17", default-features = false, features = ["wayland"] }
 evdev = "0.13"
+dbus = { version = "0.9.12", features = ["vendored"] }
 nix = { version = "0.29", features = ["ioctl", "poll"] }
 x11rb = { version = "0.13", features = ["xinput", "xtest"] }
 
@@ -31,6 +33,7 @@ winreg = "0.56"
 windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
+  "Win32_Media_Audio",
   "Win32_Storage_FileSystem",
   "Win32_System_Environment",
   "Win32_System_LibraryLoader",

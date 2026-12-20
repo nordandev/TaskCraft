@@ -29,6 +29,10 @@ impl Slider {
         self.frame.is_some()
     }
 
+    pub fn fraction(&self) -> f32 {
+        self.position / TRAVEL
+    }
+
     pub fn drag(&mut self, x: u16) {
         let x = f32::from(x);
         let (start, origin) = *self.grab.get_or_insert((x, self.position));

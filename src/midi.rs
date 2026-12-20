@@ -198,7 +198,7 @@ impl Pads {
     }
 
     pub fn load(&mut self, path: &Path) -> Result<()> {
-        let (version, bindings): (u8, Vec<Binding>) = tape::load_json(path)?;
+        let (version, bindings): (u8, Vec<Binding>) = tape::load_json(path, tape::FILE_LIMIT)?;
         if version != 1 {
             return Err("Unknown pad set format.".into());
         }

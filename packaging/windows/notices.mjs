@@ -47,6 +47,9 @@ for (const pkg of packages) {
   }
   if (!files.length && pkg.license !== 'CC0-1.0') throw new Error('Missing license for ' + pkg.id);
   for (const file of files) include(pkg.name + ' ' + pkg.version, file);
+  if (pkg.name === 'libdbus-sys') {
+    include('D-Bus (Linux)', join(dir, 'vendor', 'dbus', 'COPYING'));
+  }
   out.push('| ' + [pkg.name, pkg.version, pkg.license || pkg.license_file].join(' | ') + ' |');
 }
 include('JetBrains Mono', 'assets/fonts/JetBrainsMono-OFL.txt');

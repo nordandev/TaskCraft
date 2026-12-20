@@ -9,6 +9,7 @@ mod install;
 mod layout_test;
 mod midi;
 mod settings;
+mod sound;
 use settings::{Binding, Editor, Preferences, Shortcut};
 #[cfg_attr(windows, path = "windows.rs")]
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
@@ -41,6 +42,8 @@ fn main() -> iced::Result {
     if install::handle() {
         return Ok(());
     }
+    #[cfg(windows)]
+    platform::init_ui_thread();
     iced::application(App::boot, App::update, App::view)
         .title(App::title)
         .subscription(App::subscription)
@@ -81,6 +84,9 @@ enum Control {
     Save,
     Settings,
     Theme(bool),
+    Source,
+    AutoTrim,
+    Sounds,
     RecordDelay,
     PlayDelay,
     Updates,
@@ -144,16 +150,22 @@ struct App {
 
 impl App {
     fn boot() -> (Self, Task<Message>) {
+        let mut app = Self::with_preferences(Preferences::load());
+        let check = app.sync_updates();
+        (app, check)
+    }
+
+    fn with_preferences(prefs: Result<Preferences>) -> Self {
         let mut app = Self::new();
-        match Preferences::load() {
+        match prefs {
             Ok(prefs) => app.prefs = prefs,
             Err(_) => {
-                app.notice = "Could not read settings. Using defaults.".into();
+                app.prefs.check_updates = false;
+                app.notice = "Could not read settings. Update checks are off.".into();
                 app.error = true;
             }
         }
-        let check = app.sync_updates();
-        (app, check)
+        app
     }
 
     fn new() -> Self {
@@ -213,7 +225,7 @@ impl App {
         if self.session.is_some() {
             subs.push(time::every(Duration::from_millis(40)).map(|_| Message::Tick));
         }
-        if self.editor.as_ref().is_some_and(|e| e.theme.moving()) {
+        if self.editor.as_ref().is_some_and(Editor::moving) {
             subs.push(window::frames().map(Message::Frame));
         }
         Subscription::batch(subs)
@@ -234,6 +246,9 @@ impl App {
             return matches!(
                 c,
                 Theme(_)
+                    | Source
+                    | AutoTrim
+                    | Sounds
                     | RecordDelay
                     | PlayDelay
                     | Updates
@@ -334,10 +349,13 @@ impl App {
                     Save,
                     Midi,
                     Settings,
+                    Theme(!self.prefs.dark),
+                    Source,
+                    AutoTrim,
                     RecordDelay,
                     PlayDelay,
                     Updates,
-                    Theme(!self.prefs.dark),
+                    Sounds,
                     Bind(Binding::Record),
                     Bind(Binding::Open),
                     Bind(Binding::Play),
@@ -444,7 +462,7 @@ impl App {
         let action = match message {
             Message::Frame(now) => {
                 if let Some(editor) = &mut self.editor {
-                    editor.theme.step(self.prefs.dark, now);
+                    editor.step(self.prefs.dark, now);
                 }
                 return Task::none();
             }
@@ -545,10 +563,13 @@ impl App {
                     self.prefs.dark = dark;
                     editor.capture = None;
                 }
-                RecordDelay | PlayDelay | Updates => {
+                Source | AutoTrim | Sounds | RecordDelay | PlayDelay | Updates => {
                     editor.capture = None;
                     self.focus = Some(action);
                     match action {
+                        Source => self.prefs.source = self.prefs.source.next(),
+                        AutoTrim => self.prefs.auto_trim ^= true,
+                        Sounds => self.prefs.sounds ^= true,
                         RecordDelay => self.prefs.record_delay ^= true,
                         PlayDelay => self.prefs.play_delay ^= true,
                         _ if self.prefs.check_updates => self.prefs.check_updates = false,
@@ -568,7 +589,9 @@ impl App {
                     self.focus = Some(action);
                 }
                 Defaults => {
+                    let checks = self.prefs.check_updates;
                     self.prefs = Preferences::default();
+                    self.prefs.check_updates = checks;
                     editor.theme.settle(self.prefs.dark);
                     editor.capture = None;
                 }
@@ -593,6 +616,9 @@ impl App {
                 _ => (),
             }
             if action != Close {
+                if let Some(editor) = &mut self.editor {
+                    editor.sync_switches(self.prefs);
+                }
                 return Task::none();
             }
         }
@@ -633,12 +659,7 @@ impl App {
                 }
             }
             Settings => {
-                self.editor = Some(Editor {
-                    original: self.prefs,
-                    capture: None,
-                    consent: false,
-                    theme: theme_slider::Slider::new(self.prefs.dark),
-                });
+                self.editor = Some(Editor::new(self.prefs));
                 self.focus = None;
             }
             Record | Play => {
@@ -646,6 +667,8 @@ impl App {
                 let job = if action == Record {
                     Job::Record {
                         delay: self.prefs.record_delay,
+                        source: self.prefs.source,
+                        auto_trim: self.prefs.auto_trim,
                     }
                 } else {
                     Job::Play {
@@ -657,7 +680,11 @@ impl App {
                         output: self.playback_output.clone(),
                     }
                 };
-                self.session = Some(Session::start(job, self.prefs.key(Binding::Stop)));
+                self.session = Some(Session::start(
+                    job,
+                    self.prefs.key(Binding::Stop),
+                    self.prefs.sounds,
+                ));
                 self.focus = None;
             }
             Midi | Scan | NextPort | Connect | Learn | Assign | PreviousPad | NextPad | Remove
@@ -883,6 +910,7 @@ impl App {
                 output: Some(output),
             },
             self.prefs.key(Binding::Stop),
+            false,
         ));
     }
 
@@ -910,13 +938,77 @@ fn file_name(path: &Path) -> String {
     path.file_name()
         .unwrap_or_default()
         .to_string_lossy()
-        .into_owned()
+        .replace(char::is_control, " ")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tape::Action;
+
+    #[test]
+    fn unreadable_preferences_keep_update_checks_off() {
+        let app = App::with_preferences(Err("Invalid settings".into()));
+        assert!(app.error);
+        assert!(!app.prefs.check_updates);
+        assert!(App::with_preferences(Ok(Preferences::default())).prefs.check_updates);
+    }
+
+    #[test]
+    fn recording_options_can_be_cancelled_and_reset_without_enabling_updates() {
+        use Control::*;
+        use settings::InputSource;
+        let mut app = App::new();
+        app.prefs.check_updates = false;
+        let original = app.prefs;
+        let press = |app: &mut App, c| {
+            let _ = app.handle(Message::Press(c));
+        };
+        press(&mut app, Settings);
+        for source in [InputSource::Keyboard, InputSource::Mouse, InputSource::Both] {
+            press(&mut app, Source);
+            assert_eq!(app.prefs.source, source);
+        }
+        press(&mut app, AutoTrim);
+        assert!(app.prefs.auto_trim);
+        assert!(!app.prefs.sounds);
+        press(&mut app, Sounds);
+        assert!(app.prefs.sounds);
+        press(&mut app, Defaults);
+        assert_eq!(app.prefs, original);
+        press(&mut app, Source);
+        press(&mut app, AutoTrim);
+        press(&mut app, Sounds);
+        press(&mut app, Cancel);
+        assert_eq!(app.prefs, original);
+    }
+
+    #[test]
+    fn switches_follow_preferences_and_reset_without_moving_on_open() {
+        use Control::*;
+        let mut app = App::new();
+        let _ = app.handle(Message::Press(Settings));
+        let editor = app.editor.as_ref().unwrap();
+        assert!(!editor.moving());
+        assert_eq!(editor.switch_position(Sounds), 0.0);
+        assert_eq!(editor.switch_position(RecordDelay), 0.0);
+        for control in [RecordDelay, PlayDelay, AutoTrim, Sounds, Updates] {
+            let _ = app.handle(Message::Press(control));
+        }
+        let later = time::Instant::now() + Duration::from_secs(1);
+        let _ = app.handle(Message::Frame(later));
+        let editor = app.editor.as_ref().unwrap();
+        for control in [RecordDelay, PlayDelay, AutoTrim, Sounds] {
+            assert_eq!(editor.switch_position(control), 1.0);
+        }
+        assert_eq!(editor.switch_position(Updates), 0.0);
+        let _ = app.handle(Message::Press(Defaults));
+        let _ = app.handle(Message::Frame(later + Duration::from_secs(1)));
+        let editor = app.editor.as_ref().unwrap();
+        assert_eq!(editor.switch_position(Sounds), 0.0);
+        assert_eq!(editor.switch_position(Updates), 0.0);
+        assert!(!editor.moving());
+    }
 
     #[test]
     fn delays_and_update_consent_are_separate_unsaved_changes() {

@@ -5,9 +5,9 @@ TaskCraft collects no telemetry, analytics or crash reports. Recordings stay in 
 
 ## Update checks
 
-Starting with 0.2.0, TaskCraft checks for updates at startup. To turn off the check, open Settings, set Update checks to Off and click Save. TaskCraft remembers that choice and makes no network requests while checks are off.
+Starting with 0.2.0, TaskCraft checks for updates at startup. To turn off the check, open Settings, turn off Update checks and click Save. TaskCraft remembers that choice and makes no network requests while checks are off.
 
-To turn checks back on, click Update checks, Allow and Save. Reset defaults followed by Save also turns checks back on. In either case, TaskCraft checks for updates as soon as you save.
+To turn checks back on, click Update checks, Allow and Save. TaskCraft checks for updates as soon as you save. Reset defaults keeps your update preference. If TaskCraft cannot read an existing settings file, it skips the check.
 
 ### What GitHub receives
 
@@ -21,7 +21,13 @@ GitHub sees your IP address and request headers, including `User-Agent: TaskCraf
 
 TaskCraft follows no redirects. It compares the release tag with its own version on your computer and ignores drafts and prereleases. When a newer stable release is available, click Get to open [GitHub Releases](https://github.com/nordandev/TaskCraft/releases/latest) in your browser. TaskCraft never downloads or installs updates automatically.
 
+## Sound cues
+
+Optional sound cues are off by default. The five WAV files are embedded in TaskCraft and play locally through WinMM on Windows or ALSA on Linux. They make no network requests and write no files to disk.
+
 ## Local files
+
+On KDE Plasma with Wayland, TaskCraft loads a temporary KWin script when you record the mouse. The script reports cursor positions and desktop size to TaskCraft over the local session bus. These coordinates stay on your computer. TaskCraft deletes the temporary script file once the script starts and asks KWin to unload it when recording ends. Keyboard-only recording skips this step.
 
 TaskCraft saves a preferences file when you change the defaults.
 

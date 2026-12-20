@@ -227,14 +227,12 @@ mod system {
 
     // MSI runs this on removal only. Keep the saved macros and pad sets.
     pub fn purge_all_users() -> Result<()> {
-        use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
         let profiles = RegKey::predef(HKEY_LOCAL_MACHINE)
             .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList")?;
-        for sid in profiles.enum_keys() {
+        let roots = profiles.enum_keys().map(|sid| -> Result<PathBuf> {
+            use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
             let profile = profiles.open_subkey(sid?)?;
-            let Ok(path) = profile.get_value::<String, _>("ProfileImagePath") else {
-                continue;
-            };
+            let path: String = profile.get_value("ProfileImagePath")?;
             let source = HSTRING::from(path);
             let mut buffer = vec![0u16; 32768];
             // The returned character count includes the trailing null.
@@ -245,11 +243,36 @@ mod system {
                 return Err("Invalid Windows profile path.".into());
             }
             let root = PathBuf::from(String::from_utf16(&buffer[..count - 1])?);
-            if root.is_absolute() {
-                clear_profile(&root)?;
+            if !root.is_absolute() || root.components().any(|c| c == std::path::Component::ParentDir) {
+                return Err("Invalid Windows profile path.".into());
             }
+            Ok(root)
+        });
+        clear_profiles(roots)
+    }
+
+    fn clear_profiles(roots: impl IntoIterator<Item = Result<PathBuf>>) -> Result<()> {
+        let mut result = Ok(());
+        for root in roots {
+            let cleared = root.and_then(|path| clear_profile(&path).map_err(Into::into));
+            result = result.and(cleared);
         }
-        Ok(())
+        result
+    }
+
+    #[test]
+    fn cleanup_continues_after_an_unreadable_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("AppData/Local");
+        fs::create_dir_all(&local).unwrap();
+        let prefs = local.join(crate::settings::FILE_NAME);
+        let saved = local.join("saved.taskcraft");
+        fs::write(&prefs, "{}").unwrap();
+        fs::write(&saved, "keep").unwrap();
+        let roots = [Err("Unreadable profile".into()), Ok(dir.path().to_owned())];
+        assert!(clear_profiles(roots).is_err());
+        assert!(!prefs.exists());
+        assert_eq!(fs::read_to_string(saved).unwrap(), "keep");
     }
 
     fn clear_profile(root: &Path) -> io::Result<()> {

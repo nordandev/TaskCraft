@@ -1,7 +1,7 @@
 <!-- Made by Nordan -->
 # Security policy
 
-TaskCraft records keystrokes and replays them as real keyboard and mouse input. On Wayland it reads devices under `/dev/input/` and writes to `/dev/uinput`. A bug in recording, playback or the file format can leak typed text or send input the user did not expect. Do not open a public issue for a vulnerability.
+TaskCraft records keyboard and mouse input and replays it in the active window. On Wayland it reads devices under `/dev/input/` and writes to `/dev/uinput`. On KDE Plasma with Wayland it also loads a temporary KWin script over the local session bus during mouse recording. A bug in recording, playback or the file format can leak typed text or send input the user did not expect. Do not open a public issue for a vulnerability.
 
 ## Reporting a vulnerability
 
@@ -26,7 +26,7 @@ Report issues against the [latest release](https://github.com/nordandev/TaskCraf
 
 These count as vulnerabilities.
 
-- A `.taskcraft` file that makes TaskCraft do something other than replay the actions stored in it, such as reading or writing other files or crashing in a way an attacker can control.
+- A macro, MIDI pad set or imported file that reads or writes other files, crashes in a way an attacker can control, or makes TaskCraft do anything other than replay its stored actions.
 - Recording that keeps capturing input after you use the Stop shortcut or button.
 - Playback that the configured Stop shortcut cannot stop.
 - Keystrokes that end up anywhere other than memory or the file you save.

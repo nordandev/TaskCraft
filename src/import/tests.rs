@@ -120,6 +120,19 @@ fn text_and_current_pointer_work_without_screen_coordinates() {
     assert_eq!(ahk.events[10].1, Action::Button(1, true));
     assert_eq!(keys::printable('?').unwrap(), (191, true));
     assert_eq!(keys::printable('z').unwrap(), (90, false));
+    assert_eq!(
+        open("shift.ahk", b"Send +{!}").unwrap().events,
+        open("literal.ahk", b"SendText !").unwrap().events
+    );
+}
+
+#[test]
+fn repeats_fit_the_remaining_event_budget() {
+    for command in ["Click 60000", "Send {x 60000}"] {
+        assert_eq!(open("test.ahk", command.as_bytes()).unwrap().events.len(), MAX_EVENTS);
+        assert!(open("test.ahk", format!("Send a\n{command}").as_bytes()).is_err());
+    }
+    assert!(open("test.ahk", &[255, 254, 0, 216]).is_err());
 }
 
 #[test]

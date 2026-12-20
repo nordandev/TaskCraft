@@ -24,19 +24,20 @@ fn keyboard(shortcut: Shortcut) -> Result<Keyboard> {
     };
     let (conn, index) = x11rb::connect(None)?;
     let setup = conn.setup();
-    let screen = &setup.roots[index];
+    let screen = setup.roots.get(index).ok_or("Missing X11 screen.")?;
     let root = screen.root;
     let size = (screen.width_in_pixels, screen.height_in_pixels);
     let first = setup.min_keycode;
-    let map = conn
-        .get_keyboard_mapping(first, setup.max_keycode - first + 1)?
-        .reply()?;
+    let count = setup.max_keycode.checked_sub(first)
+        .and_then(|n| n.checked_add(1))
+        .ok_or("Invalid keyboard range.")?;
+    let map = conn.get_keyboard_mapping(first, count)?.reply()?;
     let code = map
         .keysyms
         .chunks(usize::from(map.keysyms_per_keycode).max(1))
         .position(|keys| keys.first() == Some(&symbol))
-        .ok_or("Shortcut missing from this keyboard layout.")? as u8
-        + first;
+        .and_then(|n| first.checked_add(u8::try_from(n).ok()?))
+        .ok_or("Shortcut missing from this keyboard layout.")?;
 
     Ok((conn, root, size, code))
 }
@@ -136,25 +137,28 @@ impl Device {
         })
     }
 
-    pub fn record(&self) -> Result<[bool; 256]> {
-        let keys = self.conn.query_keymap()?.reply()?.keys;
+    pub fn record(&self, source: crate::settings::InputSource) -> Result<[bool; 256]> {
+        let mut mask = Mask::default();
+        let mut held = [false; 256];
+        if source.keyboard() {
+            let keys = self.conn.query_keymap()?.reply()?.keys;
+            held = std::array::from_fn(|k| keys[k / 8] & (1 << (k % 8)) != 0);
+            mask |= Mask::RAW_KEY_PRESS | Mask::RAW_KEY_RELEASE;
+        }
+        if source.mouse() {
+            mask |= Mask::RAW_BUTTON_PRESS | Mask::RAW_BUTTON_RELEASE | Mask::RAW_MOTION;
+        }
         self.conn.xinput_xi_query_version(2, 1)?.reply()?;
         self.conn
             .xinput_xi_select_events(
                 self.root,
                 &[xinput::EventMask {
                     deviceid: xinput::Device::ALL_MASTER.into(),
-                    mask: vec![
-                        Mask::RAW_KEY_PRESS
-                            | Mask::RAW_KEY_RELEASE
-                            | Mask::RAW_BUTTON_PRESS
-                            | Mask::RAW_BUTTON_RELEASE
-                            | Mask::RAW_MOTION,
-                    ],
+                    mask: vec![mask],
                 }],
             )?
             .check()?;
-        Ok(std::array::from_fn(|k| keys[k / 8] & (1 << (k % 8)) != 0))
+        Ok(held)
     }
 
     fn pointer(&self, out: &mut Vec<Action>) -> Result<()> {
@@ -178,8 +182,9 @@ impl Device {
             match event {
                 Event::KeyPress(e) if e.detail == self.stop => return Ok(true),
                 Event::XinputRawKeyPress(e) | Event::XinputRawKeyRelease(e) => {
-                    let k = u8::try_from(e.detail)?;
-                    out.push(Action::Key(k, false, down));
+                    if (8..=254).contains(&e.detail) {
+                        out.push(Action::Key(e.detail as u8, false, down));
+                    }
                 }
                 Event::XinputRawMotion(_) => self.pointer(out)?,
                 Event::XinputRawButtonPress(e) | Event::XinputRawButtonRelease(e) => {

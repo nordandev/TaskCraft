@@ -51,6 +51,13 @@ struct Builder {
 }
 
 impl Builder {
+    fn check_pairs(&self, count: u32) -> Result<()> {
+        if count as usize > (MAX_EVENTS - self.tape.events.len()) / 2 {
+            return Err("Too many events.".into());
+        }
+        Ok(())
+    }
+
     fn emit(&mut self, action: Action) -> Result<()> {
         if self.tape.events.len() >= MAX_EVENTS {
             return Err("Too many events.".into());
@@ -81,6 +88,7 @@ impl Builder {
         }
         let mut previous = None;
         let mut pointer = None;
+        self.tape.events.reserve(bytes.len() / 20);
         for row in bytes.as_chunks::<20>().0 {
             let word = |n: usize| u32::from_le_bytes(row[n..n + 4].try_into().unwrap());
             let (msg, low, high, time) = (word(0), word(4), word(8), word(12));

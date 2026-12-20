@@ -153,9 +153,6 @@ impl App {
         let colors = self.palette();
         let focused = self.tab_navigation && self.focus == Some(c);
         let primary = matches!(c, Control::Apply | Control::Allow | Control::Release)
-            || (c == Control::RecordDelay && self.prefs.record_delay)
-            || (c == Control::PlayDelay && self.prefs.play_delay)
-            || (c == Control::Updates && self.prefs.check_updates)
             || matches!(c, Control::Bind(b) if self.editor.as_ref().and_then(|e| e.capture) == Some(b))
             || (c == Control::Midi && self.pads.output.is_some())
             || matches!(c, Control::Stop | Control::Discard | Control::Assign)
@@ -345,17 +342,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .spacing(3)
         .height(16)
         .align_y(Center);
+    let mut previous = 0;
     for i in 0..76 {
         let active = (i as f32) < fraction * 76.0;
         let h = if tape.events.is_empty() || app.session.as_ref().is_some_and(|s| s.recording) {
             if i % 5 == 0 { 10 } else { 5 }
         } else {
-            let idx = |n: u64| {
-                tape.events.partition_point(|(ms, _)| {
-                    u64::from(*ms) * 76 < n * (u64::from(tape.duration_ms) + 1)
-                })
-            };
-            let amount = idx(i + 1) - idx(i);
+            let end = (i + 1) * (u64::from(tape.duration_ms) + 1);
+            let next = tape.events.partition_point(|(ms, _)| u64::from(*ms) * 76 < end);
+            let amount = next - previous;
+            previous = next;
             if amount == 0 {
                 4
             } else {
@@ -545,6 +541,66 @@ fn theme_slider<'a>(app: &App, editor: &Editor, toolbar: &icons::Toolbar) -> Ele
     .into()
 }
 
+fn switch(
+    app: &App,
+    editor: &Editor,
+    action: Control,
+    label: &'static str,
+    hint: &'static str,
+) -> Element<'static, Message> {
+    let c = app.palette();
+    let focused = app.tab_navigation && app.focus == Some(action);
+    let t = editor.switch_position(action);
+    let off = if app.prefs.dark { color!(0x707784) } else { color!(0x778292) };
+    let on = if app.prefs.dark { color!(0x3475DA) } else { BLUE };
+    let fill = Color::from_rgb(
+        off.r + (on.r - off.r) * t,
+        off.g + (on.g - off.g) * t,
+        off.b + (on.b - off.b) * t,
+    );
+    let pill = |color| container::Style {
+        background: Some(iced::Background::Color(color)),
+        border: Border::default().rounded(10),
+        ..Default::default()
+    };
+    let knob = container(Space::new()).width(14).height(14).style(move |_| pill(Color::WHITE));
+    let track = container(knob)
+        .width(34)
+        .height(18)
+        .padding(iced::Padding::new(2.).left(2. + t * 16.))
+        .style(move |_| pill(fill));
+    button(
+        row![
+            text(label).size(13),
+            Space::new().width(Fill),
+            text(hint).size(11).color(c.dim),
+            track,
+        ]
+        .spacing(4)
+        .align_y(Center)
+        .height(Fill),
+    )
+    .width(Fill)
+    .height(26)
+    .padding(0)
+    .style(move |_, status| button::Style {
+        text_color: c.ink,
+        background: match status {
+            button::Status::Hovered => Some(c.button.into()),
+            button::Status::Pressed => Some(c.hover.into()),
+            _ => None,
+        },
+        border: Border {
+            color: c.focus,
+            width: if focused { 1.5 } else { 0. },
+            radius: 5.into(),
+        },
+        ..Default::default()
+    })
+    .on_press(Message::Press(action))
+    .into()
+}
+
 fn settings_panel<'a>(
     app: &'a App,
     editor: &Editor,
@@ -596,50 +652,62 @@ fn settings_panel<'a>(
         .align_y(Center)
     };
     let pair = |left, right| row![field(left), field(right)].spacing(16);
-    let toggle = |action, label: &'static str, on: bool, value: &'static str| {
-        let content = row![
-            text(label).size(13),
-            Space::new().width(Fill),
-            text(if on { value } else { "Off" }).font(BOLD).size(13)
-        ]
-        .align_y(Center)
-        .padding([0, 10]);
-        app.action_button(action, content.into(), Fill, false)
-    };
     let status = match &app.updates {
-        updates::Status::Off => "On",
+        _ if !app.prefs.check_updates => "",
+        updates::Status::Off => "",
         updates::Status::Checking => "Checking",
         updates::Status::Current => "Current",
-        updates::Status::Available(_) => "New version",
+        updates::Status::Available(_) => "Update",
         updates::Status::Failed => "Failed",
     };
-    let body = column![
+    let source = match app.prefs.source {
+        settings::InputSource::Both => "Both",
+        settings::InputSource::Keyboard => "Keyboard",
+        settings::InputSource::Mouse => "Mouse",
+    };
+    let heading: Element<'_, Message> = if app.error {
+        text(short(&app.notice, 54)).size(12).color(c.error).into()
+    } else {
         row![
             image(&toolbar.settings).width(18).height(18),
             text("Settings").font(BOLD).size(19),
-            Space::new().width(Fill),
         ]
         .spacing(8)
-        .align_y(Center),
+        .align_y(Center)
+        .into()
+    };
+    let body = column![
+        row![container(heading).width(Fill), theme_slider(app, editor, toolbar)]
+            .spacing(16)
+            .align_y(Center),
         row![
-            toggle(RecordDelay, "Record delay", app.prefs.record_delay, "3 s"),
-            toggle(PlayDelay, "Playback delay", app.prefs.play_delay, "3 s"),
+            row![
+                text("Capture").size(13),
+                Space::new().width(Fill),
+                app.action_button(Source, text(source).size(13).font(BOLD).into(), 116, false),
+            ].width(Fill).align_y(Center),
+            switch(app, editor, AutoTrim, "Auto trim", ""),
+        ]
+        .align_y(Center)
+        .spacing(16),
+        row![
+            switch(app, editor, RecordDelay, "Record delay", "3 s"),
+            switch(app, editor, PlayDelay, "Playback delay", "3 s"),
         ]
         .spacing(16),
         row![
-            toggle(Updates, "Update checks", app.prefs.check_updates, status),
-            theme_slider(app, editor, toolbar),
+            switch(app, editor, Updates, "Update checks", status),
+            switch(app, editor, Sounds, "Sounds", ""),
         ]
         .spacing(16),
+        container(Space::new()).height(1).width(Fill).style(move |_| container::Style {
+            background: Some(c.edge.into()),
+            ..Default::default()
+        }),
         pair(Binding::Record, Binding::Open),
         pair(Binding::Play, Binding::Save),
         pair(Binding::Stop, Binding::Back),
     ];
-    let body = if app.error {
-        body.push(text(short(&app.notice, 56)).size(12).color(c.error))
-    } else {
-        body
-    };
     let body = body
         .push(
             row![
@@ -650,9 +718,9 @@ fn settings_panel<'a>(
             ]
             .spacing(8),
         )
-        .spacing(if app.error { 5 } else { 9 });
+        .spacing(5);
     container(body)
-        .padding(16)
+        .padding([11, 16])
         .width(Fill)
         .height(Fill)
         .style(move |_| container::Style {

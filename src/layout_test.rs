@@ -36,14 +36,17 @@ fn compact_layout_fits_both_themes() {
         let mut renderer = Renderer::new(ui::MONO, Pixels(16.0));
         let mut app = App::new();
         app.prefs.dark = dark;
-        app.editor = settings.then_some(Editor {
-            original: app.prefs,
-            capture: None,
-            consent,
-            theme: theme_slider::Slider::new(dark),
-        });
         app.prefs.play_delay = settings && !dark;
+        app.prefs.sounds = dark;
         app.prefs.check_updates = !consent && dark;
+        if settings && dark {
+            app.updates = updates::Status::Checking;
+        }
+        if settings {
+            let mut editor = Editor::new(app.prefs);
+            editor.consent = consent;
+            app.editor = Some(editor);
+        }
         if !dark && !settings {
             app.name = "Monthly reporting with a very long file name.taskcraft".into();
             let tape = Arc::make_mut(&mut app.tape);
@@ -61,6 +64,14 @@ fn compact_layout_fits_both_themes() {
         let body = &node.children()[0];
         let sections = body.children();
         if settings {
+            if !consent {
+                for section in &sections[1..4] {
+                    for option in section.children() {
+                        assert_eq!(option.bounds().width, 208.);
+                        assert!(option.bounds().height >= 24.);
+                    }
+                }
+            }
             assert_eq!(sections.last().unwrap().bounds().height, 30.);
             assert!(body.bounds().height <= size.height);
         } else {
@@ -166,7 +177,7 @@ fn theme_slider_accepts_clicks_and_drags_in_settings() {
             &layout::Limits::new(Size::ZERO, viewport.size()),
         );
         let layout = Layout::new(&node);
-        let switches = layout.children().next().unwrap().children().nth(2).unwrap();
+        let switches = layout.children().next().unwrap().children().next().unwrap();
         let slider = switches.children().nth(1).unwrap().bounds();
         assert_eq!(slider.size(), Size::new(208., 30.));
         root.as_widget_mut().update(

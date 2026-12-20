@@ -1,6 +1,21 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 0.2.1 - 2026-12-20
+
+In Settings, choose whether to record the keyboard, mouse or both. Auto trim can remove pauses at the start and end of new recordings.
+
+- Optional sound cues signal the start and end of recording and playback. A separate cue signals cancellation. Sounds are off by default and MIDI pads stay silent.
+- Settings now has switches for Auto trim, Record delay, Playback delay, Update checks and Sounds. The theme switch is at the top.
+- On Windows, TaskCraft now records keystrokes while its own window has focus.
+- On KDE Plasma with Wayland, mouse recording reads the cursor position from KWin after pointer acceleration.
+- Reset defaults keeps your update preference. An unreadable settings file no longer turns update checks back on.
+- TaskCraft checks that opened files are regular files within their size limits before allocating space.
+- AutoHotkey imports reject oversized repeats before expanding them and avoid a duplicate Shift press for shifted punctuation.
+- Windows uninstall continues clearing preferences in other profiles if it cannot read one profile.
+
+See the [0.2.1 release notes](docs/RELEASE-NOTES-0.2.1.md) for details.
+
 ## 0.2.0 - 2026-12-20
 
 F8 now starts recording from any window. TaskCraft ignores keys you were holding when recording started.

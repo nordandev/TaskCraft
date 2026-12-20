@@ -10,14 +10,13 @@ fn decode(data: &[u8]) -> Result<Cow<'_, str>> {
         if raw.len() % 2 != 0 {
             return Err("Incomplete UTF-16 text.".into());
         }
-        let units: Vec<_> = raw
+        let units = raw
             .as_chunks::<2>()
             .0
             .iter()
             .copied()
-            .map(u16::from_le_bytes)
-            .collect();
-        return Ok(String::from_utf16(&units)?.into());
+            .map(u16::from_le_bytes);
+        return Ok(char::decode_utf16(units).collect::<std::result::Result<String, _>>()?.into());
     }
     Ok(std::str::from_utf8(data.strip_prefix(&[239, 187, 191]).unwrap_or(data))?.into())
 }
@@ -159,6 +158,7 @@ impl Builder {
                 n => count = n.parse::<u32>()?,
             }
         }
+        self.check_pairs(count)?;
         for _ in 0..count {
             self.emit(Action::Button(button, true))?;
             self.emit(Action::Button(button, false))?;
@@ -216,13 +216,15 @@ impl Builder {
                     if mode != "1" {
                         return Err("Invalid literal key.".into());
                     }
-                    self.literal(name)?;
+                    self.send_char(char::from(name.as_bytes()[0]), &mut modifiers)?;
                 } else {
                     let key = named(name)?;
                     match mode.as_str() {
                         "down" | "up" => self.key(key, mode == "down")?,
                         n => {
-                            for _ in 0..n.parse::<u32>()? {
+                            let count = n.parse::<u32>()?;
+                            self.check_pairs(count)?;
+                            for _ in 0..count {
                                 self.key(key, true)?;
                                 self.key(key, false)?;
                             }
@@ -232,13 +234,7 @@ impl Builder {
             } else if c == '}' {
                 return Err("Unexpected closing brace.".into());
             } else {
-                let (key, shift) = printable(c)?;
-                if shift && !modifiers.contains(&160) {
-                    self.key(160, true)?;
-                    modifiers.push(160);
-                }
-                self.key(key, true)?;
-                self.key(key, false)?;
+                self.send_char(c, &mut modifiers)?;
             }
             for key in modifiers.drain(..).rev() {
                 self.key(key, false)?;
@@ -248,6 +244,16 @@ impl Builder {
             return Err("Missing key after modifier.".into());
         }
         Ok(())
+    }
+
+    fn send_char(&mut self, c: char, modifiers: &mut Vec<u8>) -> Result<()> {
+        let (key, shift) = printable(c)?;
+        if shift && !modifiers.contains(&160) {
+            self.key(160, true)?;
+            modifiers.push(160);
+        }
+        self.key(key, true)?;
+        self.key(key, false)
     }
 
     fn jitbit(&mut self, line: &str) -> Result<()> {

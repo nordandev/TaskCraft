@@ -5,7 +5,7 @@ use std::{fs::File, io::Read, path::Path};
 
 pub const MAX_EVENTS: usize = 120_000;
 pub const MAX_MS: u32 = 3_600_000;
-const FILE_LIMIT: u64 = 16 * 1024 * 1024;
+pub const FILE_LIMIT: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Action {
@@ -60,7 +60,7 @@ impl Tape {
     }
 
     pub fn absolute_pointer(&self) -> bool {
-        self.events
+        self.platform == "linux-wayland" && self.events
             .iter()
             .any(|e| matches!(e.1, Action::Absolute(..)))
     }
@@ -97,8 +97,8 @@ impl Tape {
 
     pub fn open(path: &Path, stop: crate::Shortcut) -> Result<Self> {
         let tape = match crate::import::format(path) {
-            Some(format) => crate::import::parse(format, &read_bytes(path)?, stop)?,
-            None => load_json(path)?,
+            Some(format) => crate::import::parse(format, &read_bytes(path, FILE_LIMIT)?, stop)?,
+            None => load_json(path, FILE_LIMIT)?,
         };
         tape.validate()?;
         Ok(tape)
@@ -113,17 +113,29 @@ impl Tape {
     }
 }
 
-pub fn load_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
-    Ok(serde_json::from_slice(&read_bytes(path)?)?)
+pub fn load_json<T: serde::de::DeserializeOwned>(path: &Path, limit: u64) -> Result<T> {
+    Ok(serde_json::from_slice(&read_bytes(path, limit)?)?)
 }
 
-fn read_bytes(path: &Path) -> Result<Vec<u8>> {
-    let mut data = Vec::new();
-    File::open(path)?
-        .take(FILE_LIMIT + 1)
-        .read_to_end(&mut data)?;
-    if data.len() as u64 > FILE_LIMIT {
-        return Err("The file exceeds 16 MiB.".into());
+fn read_bytes(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let mut options = File::options();
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nix::libc::O_NONBLOCK);
+    }
+    let file = options.read(true).open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err("Select a regular file.".into());
+    }
+    if meta.len() > limit {
+        return Err("File too large.".into());
+    }
+    let mut data = Vec::with_capacity(meta.len() as usize + 1);
+    file.take(limit + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > limit {
+        return Err("File too large.".into());
     }
     Ok(data)
 }
@@ -160,6 +172,16 @@ mod tests {
         ];
         tape.duration_ms = 25;
         tape
+    }
+
+    #[test]
+    fn file_limit_includes_the_last_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, [b' '; 4097]).unwrap();
+        assert!(read_bytes(&path, 4096).is_err());
+        assert_eq!(read_bytes(&path, 4097).unwrap().len(), 4097);
+        assert!(read_bytes(dir.path(), 4096).is_err());
     }
 
     #[test]

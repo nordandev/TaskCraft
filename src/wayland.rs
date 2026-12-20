@@ -1,7 +1,10 @@
 // Made by Nordan
+#[path = "kwin.rs"]
+mod kwin;
+
 use crate::{
     Result, Shortcut,
-    settings::ModifiersDown,
+    settings::{InputSource, ModifiersDown},
     tape::Action,
     wayland_input::{BUTTONS, Frame},
 };
@@ -40,10 +43,13 @@ struct InputMask {
 nix::ioctl_write_ptr!(set_mask, b'E', 0x93, InputMask);
 
 fn allow_only(file: &fs::File, kind: u16, codes: &[u16]) -> Result<()> {
-    let mut bits = [0usize; 128 / usize::BITS as usize];
+    let mut bits = [0usize; 320 / usize::BITS as usize];
     let width = usize::BITS as usize;
     for &code in codes {
-        bits[code as usize / width] |= 1 << (code as usize % width);
+        let word = bits
+            .get_mut(code as usize / width)
+            .ok_or("Invalid input code.")?;
+        *word |= 1 << (code as usize % width);
     }
     let mask = InputMask {
         kind: kind.into(),
@@ -102,8 +108,8 @@ impl Pointer {
     fn input(&mut self, event: InputEvent, out: &mut Vec<Action>) {
         if event.event_type() == EventType::ABSOLUTE && event.code() <= 1 {
             self.update(event.code() as usize, event.value());
-        } else if (self.moved && event.event_type() == EventType::SYNCHRONIZATION)
-            || event.event_type() == EventType::KEY
+        } else if (self.moved && event.event_type() == EventType::SYNCHRONIZATION && event.code() == 0)
+            || (event.event_type() == EventType::KEY && BUTTONS.contains(&event.code()))
         {
             out.push(Action::Absolute(self.point[0], self.point[1]));
             self.moved = false;
@@ -137,7 +143,8 @@ impl Hotkey {
     }
 }
 
-fn sources(shortcut: Hotkey, recording: bool) -> Result<Vec<Source>> {
+fn sources(shortcut: Hotkey, source: Option<InputSource>) -> Result<Vec<Source>> {
+    let record_mouse = source.is_some_and(InputSource::mouse);
     let mut inputs = vec![];
     let mut has_keyboard = false;
     let entries = fs::read_dir("/dev/input").map_err(|_| "Wayland needs access to /dev/input.")?;
@@ -152,12 +159,24 @@ fn sources(shortcut: Hotkey, recording: bool) -> Result<Vec<Source>> {
         else {
             continue;
         };
-        if !recording {
+        if source.is_none() {
             allow_only(
                 &file,
                 EventType::KEY.0,
                 &[shortcut.key.0, 29, 97, 42, 54, 56, 100],
             )?;
+            allow_only(&file, 0, &[EventType::KEY.0])?;
+        } else if source == Some(InputSource::Mouse) {
+            // Keep Stop active without receiving the rest of the keyboard.
+            let mut keys = vec![shortcut.key.0, 29, 97, 42, 54, 56, 100];
+            keys.extend(BUTTONS);
+            allow_only(&file, EventType::KEY.0, &keys)?;
+            allow_only(
+                &file,
+                0,
+                &[EventType::KEY.0, EventType::RELATIVE.0, EventType::ABSOLUTE.0],
+            )?;
+        } else if !record_mouse {
             allow_only(&file, 0, &[EventType::KEY.0])?;
         }
         let Ok(device) = RawDevice::from_fd(file.into()) else {
@@ -174,7 +193,7 @@ fn sources(shortcut: Hotkey, recording: bool) -> Result<Vec<Source>> {
             && device
                 .supported_relative_axes()
                 .is_some_and(|a| a.contains(Axis::REL_X) && a.contains(Axis::REL_Y));
-        let absolute = recording
+        let absolute = record_mouse
             && !mouse
             && keys.contains(KeyCode::BTN_LEFT)
             && !keys.contains(KeyCode::BTN_TOOL_FINGER)
@@ -182,7 +201,7 @@ fn sources(shortcut: Hotkey, recording: bool) -> Result<Vec<Source>> {
             && device
                 .supported_absolute_axes()
                 .is_some_and(|axes| axes.contains(Abs::ABS_X) && axes.contains(Abs::ABS_Y));
-        if keyboard || absolute || (recording && mouse) {
+        if keyboard || absolute || (record_mouse && mouse) {
             has_keyboard |= keyboard;
             let mut modifiers = ModifiersDown::default();
             if keyboard && let Ok(state) = device.get_key_state() {
@@ -227,7 +246,7 @@ pub struct GlobalKey {
 impl GlobalKey {
     pub fn register(pressed: Sender<()>, binding: Shortcut) -> Result<Self> {
         let shortcut = Hotkey::new(binding)?;
-        let mut inputs = sources(shortcut, false)?;
+        let mut inputs = sources(shortcut, None)?;
         let (cancel, wake) = UnixStream::pair()?;
         let worker = thread::Builder::new().spawn(move || {
             loop {
@@ -270,6 +289,7 @@ impl Drop for GlobalKey {
 }
 
 pub struct Device {
+    cursor: Option<kwin::Cursor>,
     stop: Hotkey,
     inputs: Vec<Source>,
     recording: bool,
@@ -288,7 +308,7 @@ impl Device {
         binding: Shortcut,
     ) -> Result<Self> {
         let stop = Hotkey::new(binding)?;
-        let inputs = sources(stop, false)?;
+        let inputs = sources(stop, None)?;
         let output = if recording {
             None
         } else {
@@ -299,14 +319,19 @@ impl Device {
         };
         Ok(Self {
             inputs,
+            cursor: None,
             stop,
             recording: false,
             output,
         })
     }
 
-    pub fn record(&mut self) -> Result<[bool; 256]> {
-        self.inputs = sources(self.stop, true)?;
+    pub fn record(&mut self, source: InputSource) -> Result<[bool; 256]> {
+        if source.mouse() {
+            self.cursor = kwin::Cursor::start()
+                .map_err(|_| "Cannot read the KDE cursor. Check KWin scripting access.")?;
+        }
+        self.inputs = sources(self.stop, Some(source))?;
         self.recording = true;
         // Frame already drops evdev repeat events.
         Ok([false; 256])
@@ -327,12 +352,18 @@ impl Device {
                     p.input(e, out);
                 }
                 if self.stop.pressed(&mut source.modifiers, e) {
+                    if let Some(cursor) = &mut self.cursor {
+                        cursor.poll(out)?;
+                    }
                     return Ok(true);
                 }
                 source
                     .frame
                     .input(e.event_type().0, e.code(), e.value(), out)?;
             }
+        }
+        if let Some(cursor) = &mut self.cursor {
+            cursor.poll(out)?;
         }
         Ok(false)
     }

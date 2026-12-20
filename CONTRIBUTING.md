@@ -21,7 +21,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-Each run checks the code for the current target. If your change touches `src/linux.rs`, `src/x11.rs`, `src/wayland.rs` or `src/wayland_input.rs`, run the checks on Linux. If it touches `src/windows.rs`, run them on Windows. Say in the pull request where you ran them and where you did not.
+Each run checks the code for the current target. If your change touches `src/linux.rs`, `src/x11.rs`, `src/wayland.rs`, `src/wayland_input.rs` or `src/kwin.rs`, run the checks on Linux. If it touches `src/windows.rs`, run them on Windows. Say in the pull request where you ran them and where you did not.
 
 Format only the lines you changed. The repository has no `rustfmt.toml`.
 

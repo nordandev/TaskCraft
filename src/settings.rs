@@ -135,20 +135,59 @@ impl fmt::Display for Shortcut {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum InputSource {
+    #[default]
+    Both,
+    Keyboard,
+    Mouse,
+}
+
+impl InputSource {
+    pub fn accepts(self, action: tape::Action) -> bool {
+        match action {
+            tape::Action::Key(..) => self.keyboard(),
+            _ => self.mouse(),
+        }
+    }
+
+    pub fn keyboard(self) -> bool {
+        self != Self::Mouse
+    }
+
+    pub fn mouse(self) -> bool {
+        self != Self::Keyboard
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Both => Self::Keyboard,
+            Self::Keyboard => Self::Mouse,
+            Self::Mouse => Self::Both,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Preferences {
     pub dark: bool,
     #[serde(default)]
+    pub source: InputSource,
+    #[serde(default)]
+    pub auto_trim: bool,
+    #[serde(default)]
+    pub sounds: bool,
+    #[serde(default)]
     pub record_delay: bool,
     #[serde(default)]
     pub play_delay: bool,
-    #[serde(default = "updates_by_default")]
+    #[serde(default = "enabled_by_default")]
     pub check_updates: bool,
     keys: [Shortcut; 6],
 }
 
-fn updates_by_default() -> bool {
+fn enabled_by_default() -> bool {
     true
 }
 
@@ -156,9 +195,12 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             dark: true,
+            source: InputSource::Both,
+            auto_trim: false,
+            sounds: false,
             record_delay: false,
             play_delay: false,
-            check_updates: updates_by_default(),
+            check_updates: enabled_by_default(),
             keys: [
                 (119, 0),
                 (120, 0),
@@ -194,10 +236,7 @@ impl Preferences {
         if !path.try_exists()? {
             return Ok(Self::default());
         }
-        if fs::metadata(&path)?.len() > 4096 {
-            return Err("Settings file too large.".into());
-        }
-        let mut prefs: Self = tape::load_json(&path)?;
+        let mut prefs: Self = tape::load_json(&path, 4096)?;
         prefs.validate()?;
         Ok(prefs)
     }
@@ -255,6 +294,56 @@ pub struct Editor {
     pub capture: Option<Binding>,
     pub consent: bool,
     pub theme: crate::theme_slider::Slider,
+    switches: [(Control, bool, crate::theme_slider::Slider); 5],
+}
+
+impl Preferences {
+    fn switches(&self) -> [(Control, bool); 5] {
+        [
+            (Control::AutoTrim, self.auto_trim),
+            (Control::RecordDelay, self.record_delay),
+            (Control::PlayDelay, self.play_delay),
+            (Control::Updates, self.check_updates),
+            (Control::Sounds, self.sounds),
+        ]
+    }
+}
+
+impl Editor {
+    pub fn new(prefs: Preferences) -> Self {
+        use crate::theme_slider::Slider;
+        Self {
+            original: prefs,
+            capture: None,
+            consent: false,
+            theme: Slider::new(prefs.dark),
+            switches: prefs.switches().map(|(id, on)| (id, on, Slider::new(!on))),
+        }
+    }
+
+    pub fn switch_position(&self, control: Control) -> f32 {
+        self.switches.iter().find(|s| s.0 == control).unwrap().2.fraction()
+    }
+
+    pub fn sync_switches(&mut self, prefs: Preferences) {
+        for ((_, on, slider), (_, next)) in self.switches.iter_mut().zip(prefs.switches()) {
+            if *on != next {
+                *on = next;
+                slider.settle(!next);
+            }
+        }
+    }
+
+    pub fn moving(&self) -> bool {
+        self.theme.moving() || self.switches.iter().any(|(_, _, slider)| slider.moving())
+    }
+
+    pub fn step(&mut self, dark: bool, now: iced::time::Instant) {
+        self.theme.step(dark, now);
+        for (_, on, slider) in &mut self.switches {
+            slider.step(!*on, now);
+        }
+    }
 }
 
 pub fn modifier(code: u8) -> u8 {
@@ -320,6 +409,9 @@ mod tests {
         )
         .unwrap();
         prefs.validate().unwrap();
+        assert_eq!(prefs.source, InputSource::Both);
+        assert!(!prefs.auto_trim);
+        assert!(!prefs.sounds);
         assert!(!prefs.dark && !prefs.record_delay && !prefs.play_delay && prefs.check_updates);
         assert_eq!(prefs.key(Binding::Play).vk, 119);
         assert_eq!(prefs.key(Binding::Record).vk, 120);
@@ -334,6 +426,9 @@ mod tests {
         };
         prefs.assign(Binding::Record, custom).unwrap();
         prefs.play_delay = true;
+        prefs.source = InputSource::Mouse;
+        prefs.auto_trim = true;
+        prefs.sounds = true;
         prefs.check_updates = false;
         let saved = serde_json::to_string(&prefs).unwrap();
         assert_eq!(serde_json::from_str::<Preferences>(&saved).unwrap(), prefs);

@@ -2,6 +2,8 @@
 use crate::{
     Result, Shortcut,
     platform::{Device, PadOutput},
+    settings::InputSource,
+    sound::{Cue, Sounds},
     tape::{Action, MAX_EVENTS, MAX_MS, Tape},
 };
 use std::{
@@ -26,6 +28,8 @@ pub struct Progress {
 pub enum Job {
     Record {
         delay: bool,
+        source: InputSource,
+        auto_trim: bool,
     },
     Play {
         tape: Arc<Tape>,
@@ -54,20 +58,30 @@ pub struct Session {
 impl Job {
     fn countdown(&self) -> bool {
         match self {
-            Self::Record { delay } => *delay,
+            Self::Record { delay, .. } => *delay,
             Self::Play { delay, midi, .. } => *delay && !midi,
         }
     }
 }
 
 impl Session {
-    pub fn start(job: Job, stop: Shortcut) -> Self {
+    pub fn start(job: Job, stop: Shortcut, sounds: bool) -> Self {
         let started = Instant::now();
         let recording = matches!(job, Job::Record { .. });
         let countdown = job.countdown();
         let progress = Arc::<Progress>::default();
         let state = progress.clone();
-        let worker = thread::spawn(move || run(job, &state, stop).map_err(|e| e.to_string()));
+        let worker = thread::spawn(move || {
+            let sounds = Sounds::new(sounds);
+            let result = run(job, &state, stop, &sounds);
+            match &result {
+                Ok(Outcome::Recorded(..)) => sounds.play(Cue::RecordEnd),
+                Ok(Outcome::Finished) => sounds.play(Cue::PlayEnd),
+                Ok(Outcome::Cancelled) => sounds.play(Cue::Cancel),
+                Err(_) => (),
+            }
+            result.map_err(|e| e.to_string())
+        });
         Self {
             started,
             recording,
@@ -78,7 +92,7 @@ impl Session {
     }
 }
 
-fn run(job: Job, state: &Progress, shortcut: Shortcut) -> Result<Outcome> {
+fn run(job: Job, state: &Progress, shortcut: Shortcut, sounds: &Sounds) -> Result<Outcome> {
     let (output, instant) = match &job {
         Job::Play { output, midi, .. } => (output.as_ref(), *midi),
         Job::Record { .. } => (None, false),
@@ -111,11 +125,14 @@ fn run(job: Job, state: &Progress, shortcut: Shortcut) -> Result<Outcome> {
         }
         thread::sleep(Duration::from_millis(8));
     }
-    state.ready.store(true, Relaxed);
     match job {
-        Job::Record { .. } => {
+        Job::Record {
+            source, auto_trim, ..
+        } => {
             // Ignore keys held when recording starts, including repeats of the Record shortcut.
-            let mut held = device.record()?;
+            let mut held = device.record(source)?;
+            state.ready.store(true, Relaxed);
+            sounds.play(Cue::RecordStart);
             let mut pressed = [false; 256];
             let start = Instant::now();
             let mut tape = Tape::new();
@@ -124,6 +141,9 @@ fn run(job: Job, state: &Progress, shortcut: Shortcut) -> Result<Outcome> {
                 let ms = start.elapsed().as_millis().min(MAX_MS as u128) as u32;
                 tape.duration_ms = ms;
                 for action in pending.drain(..) {
+                    if !source.accepts(action) {
+                        continue;
+                    }
                     if let Action::Key(code, _, down) = action {
                         let key = usize::from(code);
                         if held[key] {
@@ -144,7 +164,7 @@ fn run(job: Job, state: &Progress, shortcut: Shortcut) -> Result<Outcome> {
                 state.count.store(tape.events.len() as u32, Relaxed);
                 let limit = ms >= MAX_MS || tape.events.len() == MAX_EVENTS;
                 let stopping = state.stop.load(std::sync::atomic::Ordering::Acquire);
-                if state.stop_click.load(Relaxed) {
+                if stopping && state.stop_click.load(Relaxed) {
                     trim_stop_click(&mut tape);
                 } else if stop || stopping {
                     // A shortcut can span multiple polls. Drop its trailing modifier presses.
@@ -157,6 +177,9 @@ fn run(job: Job, state: &Progress, shortcut: Shortcut) -> Result<Outcome> {
                     }
                 }
                 if stop || stopping || limit {
+                    if auto_trim {
+                        trim_pauses(&mut tape);
+                    }
                     return Ok(Outcome::Recorded(tape, limit));
                 }
                 thread::sleep(Duration::from_millis(2));
@@ -168,12 +191,14 @@ fn run(job: Job, state: &Progress, shortcut: Shortcut) -> Result<Outcome> {
             repeats,
             ..
         } => {
+            state.ready.store(true, Relaxed);
+            sounds.play(Cue::PlayStart);
+            let mut held = Vec::new();
             for pass in 1..=u32::MAX {
                 state.pass.store(pass, Relaxed);
-                let mut held = Vec::new();
                 let result = play_once(&mut device, &mut held, state, &tape, speed, instant);
                 let mut released = Ok(());
-                for action in held.into_iter().rev() {
+                for action in held.drain(..).rev() {
                     if let Err(e) = device.send(action) {
                         released = Err(e);
                     }
@@ -191,6 +216,14 @@ fn run(job: Job, state: &Progress, shortcut: Shortcut) -> Result<Outcome> {
             Ok(Outcome::Finished)
         }
     }
+}
+
+fn trim_pauses(tape: &mut Tape) {
+    let start = tape.events.first().map_or(0, |e| e.0);
+    for (ms, _) in &mut tape.events {
+        *ms -= start;
+    }
+    tape.duration_ms = tape.events.last().map_or(0, |e| e.0);
 }
 
 fn trim_stop_click(tape: &mut Tape) {
@@ -278,7 +311,12 @@ mod tests {
     #[test]
     fn independent_countdowns_never_delay_midi() {
         for delay in [false, true] {
-            assert_eq!(Job::Record { delay }.countdown(), delay);
+            let record = Job::Record {
+                delay,
+                source: InputSource::Both,
+                auto_trim: true,
+            };
+            assert_eq!(record.countdown(), delay);
             for midi in [false, true] {
                 let job = Job::Play {
                     tape: Arc::new(Tape::new()),
@@ -291,6 +329,48 @@ mod tests {
                 assert_eq!(job.countdown(), delay && !midi);
             }
         }
+    }
+
+    #[test]
+    fn recording_source_filters_every_pointer_format() {
+        for action in [
+            Action::Key(65, false, true),
+            Action::Key(65, false, false),
+            Action::Move(0, 0),
+            Action::Relative(1, -1),
+            Action::Absolute(12, 34),
+            Action::Button(1, true),
+            Action::Scroll(120, false),
+        ] {
+            let key = matches!(action, Action::Key(..));
+            assert!(InputSource::Both.accepts(action));
+            assert_eq!(InputSource::Keyboard.accepts(action), key);
+            assert_eq!(InputSource::Mouse.accepts(action), !key);
+        }
+    }
+
+    #[test]
+    fn auto_trim_preserves_key_holds_and_internal_pauses() {
+        let mut tape = Tape::new();
+        tape.duration_ms = 900;
+        tape.events = vec![
+            (100, Action::Key(65, false, true)),
+            (140, Action::Key(65, false, false)),
+            (680, Action::Button(2, true)),
+            (680, Action::Button(2, false)),
+        ];
+        trim_pauses(&mut tape);
+        assert_eq!(tape.duration_ms, 580);
+        let times: Vec<_> = tape.events.iter().map(|e| e.0).collect();
+        assert_eq!(times, [0, 40, 580, 580]);
+        tape.validate().unwrap();
+        tape.events = vec![(200, Action::Scroll(120, false))];
+        trim_pauses(&mut tape);
+        assert_eq!((tape.duration_ms, tape.events[0].0), (0, 0));
+        tape.validate().unwrap();
+        tape.events.clear();
+        trim_pauses(&mut tape);
+        assert_eq!(tape.duration_ms, 0);
     }
 
     #[test]

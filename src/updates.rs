@@ -57,7 +57,11 @@ fn compare(body: &str, current: &str) -> Result<Status> {
     }
     let release: Release = serde_json::from_str(body)?;
     let tag = release.tag_name.as_str();
-    let version = Version::parse(tag.strip_prefix('v').unwrap_or(tag))?;
+    if tag.len() > 64 {
+        return Err("Release tag too long.".into());
+    }
+    let mut version = Version::parse(tag.strip_prefix('v').unwrap_or(tag))?;
+    version.build = semver::BuildMetadata::EMPTY;
     if release.draft || release.prerelease || !version.pre.is_empty() {
         return Err("Expected a stable release.".into());
     }
@@ -112,7 +116,8 @@ mod tests {
                 "0.2.0",
             )
         };
-        for tag in ["v0.10.0", "0.10.0"] {
+        assert!(check(&format!("1.0.0+{}", "x".repeat(64))).is_err());
+        for tag in ["v0.10.0", "0.10.0", "0.10.0+build"] {
             assert_eq!(
                 check(tag).unwrap(),
                 Status::Available(Version::new(0, 10, 0))

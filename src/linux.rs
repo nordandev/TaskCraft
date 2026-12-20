@@ -80,10 +80,10 @@ impl Device {
         }
     }
 
-    pub fn record(&mut self) -> Result<[bool; 256]> {
+    pub fn record(&mut self, source: crate::settings::InputSource) -> Result<[bool; 256]> {
         match self {
-            Self::Wayland(device) => device.record(),
-            Self::X11(device) => device.record(),
+            Self::Wayland(device) => device.record(source),
+            Self::X11(device) => device.record(source),
         }
     }
 

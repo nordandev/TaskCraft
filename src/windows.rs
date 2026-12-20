@@ -1,10 +1,19 @@
 // Made by Nordan
 use crate::{Result, Shortcut, tape::Action};
-use std::{cell::RefCell, io, ptr::null_mut};
+use std::{
+    io,
+    ptr::null_mut,
+    sync::{Mutex, OnceLock},
+};
 use windows_sys::Win32::{
     Foundation::{LPARAM, LRESULT, WPARAM},
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
-    UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{
+        Input::{
+            GetCurrentInputMessageSource, IMO_INJECTED, INPUT_MESSAGE_SOURCE, KeyboardAndMouse::*,
+        },
+        WindowsAndMessaging::*,
+    },
 };
 
 #[derive(Clone)]
@@ -76,22 +85,64 @@ impl Drop for GlobalKey {
     }
 }
 
-thread_local! {
-    static QUEUE: RefCell<Vec<Action>> = const { RefCell::new(Vec::new()) };
+static UI_THREAD: OnceLock<u32> = OnceLock::new();
+static QUEUE: Mutex<Vec<Action>> = Mutex::new(Vec::new());
+
+pub fn init_ui_thread() {
+    UI_THREAD.get_or_init(|| unsafe { GetCurrentThreadId() });
+}
+
+fn queue() -> std::sync::MutexGuard<'static, Vec<Action>> {
+    QUEUE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn window_key(vk: usize, bits: u32) -> Option<Action> {
+    let extended = bits & (1 << 24) != 0;
+    let scan = (bits >> 16) & 0xff;
+    // Window messages combine left and right modifiers. Match the low-level key codes.
+    let key = match vk {
+        16 if scan == 0x36 => VK_RSHIFT,
+        16 => VK_LSHIFT,
+        17 if extended => VK_RCONTROL,
+        17 => VK_LCONTROL,
+        18 if extended => VK_RMENU,
+        18 => VK_LMENU,
+        8..=254 => vk as u16,
+        _ => return None,
+    };
+    Some(Action::Key(key as u8, extended, bits & (1 << 31) == 0))
+}
+
+// Windows can deliver keys to our window without calling the low-level hook.
+unsafe extern "system" fn window_keyboard(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32
+        && let Some(key) = window_key(w, l as u32)
+    {
+        let mut source = INPUT_MESSAGE_SOURCE::default();
+        if unsafe { GetCurrentInputMessageSource(&mut source) } == 0
+            || source.originId != IMO_INJECTED
+        {
+            queue().push(key);
+        }
+    }
+    unsafe { CallNextHookEx(null_mut(), code, w, l) }
 }
 
 unsafe extern "system" fn keyboard(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
         // Windows passes a KBDLLHOOKSTRUCT for the duration of this callback.
         let k = unsafe { &*(l as *const KBDLLHOOKSTRUCT) };
-        if k.flags & LLKHF_INJECTED == 0 && (8..=254).contains(&k.vkCode) {
-            QUEUE.with_borrow_mut(|q| {
-                q.push(Action::Key(
-                    k.vkCode as u8,
-                    k.flags & LLKHF_EXTENDED != 0,
-                    k.flags & LLKHF_UP == 0,
-                ))
-            });
+        // The window hook already handles keys routed to TaskCraft.
+        if k.flags & LLKHF_INJECTED == 0
+            && (8..=254).contains(&k.vkCode)
+            && Some(unsafe { GetWindowThreadProcessId(GetForegroundWindow(), null_mut()) })
+                != UI_THREAD.get().copied()
+        {
+            queue().push(Action::Key(
+                k.vkCode as u8,
+                k.flags & LLKHF_EXTENDED != 0,
+                k.flags & LLKHF_UP == 0,
+            ));
         }
     }
     unsafe { CallNextHookEx(null_mut(), code, w, l) }
@@ -118,19 +169,21 @@ unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 )),
                 _ => None,
             };
-            QUEUE.with_borrow_mut(|q| {
-                q.push(Action::Move(m.pt.x, m.pt.y));
-                if let Some(a) = action {
-                    q.push(a);
-                }
-            });
+            let mut q = queue();
+            let point = Action::Move(m.pt.x, m.pt.y);
+            if q.last() != Some(&point) {
+                q.push(point);
+            }
+            if let Some(a) = action {
+                q.push(a);
+            }
         }
     }
     unsafe { CallNextHookEx(null_mut(), code, w, l) }
 }
 
 pub struct Device {
-    hooks: [HHOOK; 2],
+    hooks: [HHOOK; 3],
     stop: Shortcut,
     screen: [i32; 4],
 }
@@ -146,7 +199,7 @@ impl Device {
         _absolute: bool,
         stop: Shortcut,
     ) -> Result<Self> {
-        // Both the hotkey and the hooks belong to this session's worker thread.
+        // The worker owns the Stop shortcut for the duration of this session.
         unsafe {
             if RegisterHotKey(
                 null_mut(),
@@ -158,7 +211,7 @@ impl Device {
                 return Err(format!("{stop} is in use. Change Stop in Settings.").into());
             }
             Ok(Self {
-                hooks: [null_mut(); 2],
+                hooks: [null_mut(); 3],
                 stop,
                 screen: [
                     SM_XVIRTUALSCREEN,
@@ -171,18 +224,27 @@ impl Device {
         }
     }
 
-    pub fn record(&mut self) -> Result<[bool; 256]> {
+    pub fn record(&mut self, source: crate::settings::InputSource) -> Result<[bool; 256]> {
         unsafe {
-            let held = std::array::from_fn(|vk| GetAsyncKeyState(vk as i32) < 0);
+            let held =
+                std::array::from_fn(|vk| source.keyboard() && GetAsyncKeyState(vk as i32) < 0);
             let module = GetModuleHandleW(null_mut());
-            for (slot, (kind, callback)) in self.hooks.iter_mut().zip([
+            let ui = *UI_THREAD.get().ok_or("Missing window thread.")?;
+            queue().clear();
+            for (slot, (enabled, kind, thread, callback)) in self.hooks.iter_mut().zip([
                 (
+                    source.keyboard(),
                     WH_KEYBOARD_LL,
+                    0,
                     keyboard as unsafe extern "system" fn(_, _, _) -> _,
                 ),
-                (WH_MOUSE_LL, mouse),
+                (source.keyboard(), WH_KEYBOARD, ui, window_keyboard),
+                (source.mouse(), WH_MOUSE_LL, 0, mouse),
             ]) {
-                *slot = SetWindowsHookExW(kind, Some(callback), module, 0);
+                if !enabled {
+                    continue;
+                }
+                *slot = SetWindowsHookExW(kind, Some(callback), module, thread);
                 if slot.is_null() {
                     return Err(io::Error::last_os_error().into());
                 }
@@ -193,19 +255,29 @@ impl Device {
 
     pub fn poll(&self, out: &mut Vec<Action>) -> Result<bool> {
         let mut msg = MSG::default();
+        let mut stop = false;
         // PeekMessage also dispatches the low-level hook callbacks on this thread.
         unsafe {
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_HOTKEY {
-                    return Ok(true);
+                    stop = true;
+                    break;
                 }
             }
-            if self.stop.mods == 0 && GetAsyncKeyState(self.stop.vk.into()) < 0 {
-                return Ok(true);
+            stop |= self.stop.mods == 0 && GetAsyncKeyState(self.stop.vk.into()) < 0;
+        }
+        if self.hooks.iter().any(|hook| !hook.is_null()) {
+            std::mem::swap(out, &mut *queue());
+            // Keep keys queued just before Stop, even if both arrive in the same poll.
+            if stop
+                && let Some(i) = out
+                    .iter()
+                    .rposition(|a| matches!(a, Action::Key(vk, _, true) if *vk == self.stop.vk))
+            {
+                out.truncate(i);
             }
         }
-        QUEUE.with_borrow_mut(|q| out.append(q));
-        Ok(false)
+        Ok(stop)
     }
 
     pub fn send(&self, action: Action) -> Result<()> {
@@ -303,8 +375,34 @@ impl Drop for Device {
                 }
             }
             UnregisterHotKey(null_mut(), 1);
+            queue().clear();
         }
     }
+}
+
+#[test]
+fn window_keys_match_global_keys() {
+    assert_eq!(
+        window_key(75, 0x00250001),
+        Some(Action::Key(75, false, true))
+    );
+    assert_eq!(
+        window_key(75, 0xc0250001),
+        Some(Action::Key(75, false, false))
+    );
+    assert_eq!(
+        window_key(16, 0x00360001),
+        Some(Action::Key(161, false, true))
+    );
+    assert_eq!(
+        window_key(17, 0x011d0001),
+        Some(Action::Key(163, true, true))
+    );
+    assert_eq!(
+        window_key(18, 0x80380001),
+        Some(Action::Key(164, false, false))
+    );
+    assert_eq!(window_key(255, 0), None);
 }
 
 #[test]
