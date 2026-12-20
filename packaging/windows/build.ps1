@@ -93,7 +93,9 @@ try {
         $ui = $common + @('-ext','WixUIExtension')
         $bal = $common + @('-ext','WixBalExtension')
         Invoke-WixTool 'candle.exe' ($ui + $defines + @('-arch',$arch,'-out',"$work\app.wixobj","$PSScriptRoot\taskcraft.wxs"))
-        Invoke-WixTool 'light.exe' ($ui + @('-spdb','-out',"$stem.msi","$work\app.wixobj"))
+        # ICE43 and ICE57 assume a plain shortcut belongs to one user. ALLUSERS=1
+        # puts ProgramMenuFolder in the shared Start menu. Check that path in WCTest.
+        Invoke-WixTool 'light.exe' ($ui + @('-spdb','-sice:ICE43','-sice:ICE57','-out',"$stem.msi","$work\app.wixobj"))
         Invoke-WixTool 'candle.exe' ($bal + $defines + @("-dMsi=$stem.msi",'-out',"$work\bundle.wixobj","$PSScriptRoot\bundle.wxs"))
         Invoke-WixTool 'light.exe' ($bal + @('-spdb','-out',"$stem-setup.exe","$work\bundle.wixobj"))
         Copy-Item -LiteralPath $binary -Destination "$stem-portable.exe" -Force

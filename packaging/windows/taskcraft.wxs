@@ -3,7 +3,7 @@
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*" Name="TaskCraft" Language="1033" Version="$(var.Version)" Manufacturer="Nordan"
            UpgradeCode="4A9DBA8D-02DF-4C54-8141-B795D86219E3">
-    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
              Platform="$(var.Platform)" Description="TaskCraft $(var.Version)" />
     <MajorUpgrade DowngradeErrorMessage="A newer version of TaskCraft is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
@@ -19,20 +19,23 @@
       <RegistrySearch Id="LegacyInstall" Root="HKCU" Type="raw"
           Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Nordan.TaskCraft" Name="UninstallString" />
     </Property>
+    <Property Id="PERUSERINSTALL">
+      <RegistrySearch Id="PerUserInstall" Root="HKCU" Key="Software\Nordan.TaskCraft" Name="Version" Type="raw" Win64="yes" />
+    </Property>
     <Condition Message="Uninstall the previous TaskCraft installation in Windows Settings first. Your saved macros will stay in place.">
-      Installed OR NOT LEGACYINSTALL
+      Installed OR (NOT LEGACYINSTALL AND NOT PERUSERINSTALL)
     </Condition>
     <Directory Id="TARGETDIR" Name="SourceDir">
-      <Directory Id="LocalAppDataFolder">
+      <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLFOLDER" Name="TaskCraft" />
       </Directory>
       <Directory Id="ProgramMenuFolder" />
     </Directory>
     <DirectoryRef Id="INSTALLFOLDER">
-      <Component Id="Application" Guid="AF4571CA-DE15-46F9-BD28-DD8CC471A664" Win64="yes">
-        <RegistryValue Root="HKCU" Key="Software\Nordan.TaskCraft" Name="Version"
-                       Value="$(var.Version)" Type="string" KeyPath="yes" />
-        <File Id="TaskCraftExe" Source="$(var.Binary)" Name="TaskCraft.exe">
+      <Component Id="Application" Guid="A2724120-8966-4442-B058-E034B23CAEC1" Win64="yes">
+        <RegistryValue Root="HKLM" Key="Software\Nordan.TaskCraft" Name="Version"
+                       Value="$(var.Version)" Type="string" />
+        <File Id="TaskCraftExe" Source="$(var.Binary)" Name="TaskCraft.exe" KeyPath="yes">
           <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="TaskCraft"
                     Description="Record and play mouse and keyboard macros"
                     WorkingDirectory="INSTALLFOLDER" Advertise="no" />
@@ -40,14 +43,13 @@
         <File Id="License" Source="$(var.Root)\LICENSE" />
         <File Id="Notices" Source="$(var.Notices)" />
         <RemoveFolder Id="RemoveAppFolder" On="uninstall" />
-        <RemoveFile Id="RemovePreferences" Property="PreferencesFolder" Name="dev.nordan.TaskCraft.json" On="uninstall" />
       </Component>
     </DirectoryRef>
     <!-- Burn hides the MSI. Give Windows Search the path of the visible entry. -->
     <DirectoryRef Id="TARGETDIR">
-      <Component Id="BundleLocation" Guid="85A6BBDC-4860-40D1-B55B-8C62225B6719" Win64="no">
+      <Component Id="BundleLocation" Guid="C63536B6-2E72-4589-A73B-68984CB0DCB0" Win64="no">
         <Condition>TCBUNDLEKEY</Condition>
-        <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[TCBUNDLEKEY]"
+        <RegistryValue Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[TCBUNDLEKEY]"
                        Name="InstallLocation" Value="[INSTALLFOLDER]" Type="string" KeyPath="yes" />
       </Component>
     </DirectoryRef>
@@ -56,13 +58,16 @@
       <ComponentRef Id="BundleLocation" />
     </Feature>
     <!-- Keep preferences during a major upgrade. Never remove user recordings or MIDI sets. -->
-    <SetProperty Id="PreferencesFolder" Value="[LocalAppDataFolder]" Before="RemoveFiles" Sequence="execute">
-      REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE
-    </SetProperty>
+    <CustomAction Id="PurgePreferences" FileKey="TaskCraftExe" ExeCommand="--purge-all-users"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="LaunchAfterSetup" Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[WindowsFolder]explorer.exe&quot; &quot;[#TaskCraftExe]&quot;"
+                  Execute="immediate" Impersonate="yes" Return="asyncNoWait" />
     <Property Id="WixShellExecTarget" Value="[#TaskCraftExe]" />
     <CustomAction Id="LaunchApplication" BinaryKey="WixCA" DllEntry="WixShellExec" Impersonate="yes" />
     <InstallExecuteSequence>
-      <Custom Action="LaunchApplication" After="InstallFinalize">
+      <Custom Action="PurgePreferences" Before="RemoveFiles">REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="LaunchAfterSetup" After="InstallFinalize">
         TCLAUNCH = "1" AND TCUILEVEL = "4" AND NOT REMOVE
       </Custom>
     </InstallExecuteSequence>

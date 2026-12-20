@@ -18,20 +18,20 @@ pub fn is_wayland() -> bool {
         .any(|name| std::env::var_os(name).is_some_and(|s| !s.is_empty()))
 }
 
-pub enum PlayKey {
-    Wayland { _key: wayland::PlayKey },
-    X11 { _key: x11::PlayKey },
+pub enum GlobalKey {
+    Wayland { _key: wayland::GlobalKey },
+    X11 { _key: x11::GlobalKey },
 }
 
-impl PlayKey {
+impl GlobalKey {
     pub fn register(pressed: Sender<()>, shortcut: Shortcut) -> Result<Self> {
         if is_wayland() {
             Ok(Self::Wayland {
-                _key: wayland::PlayKey::register(pressed, shortcut)?,
+                _key: wayland::GlobalKey::register(pressed, shortcut)?,
             })
         } else {
             Ok(Self::X11 {
-                _key: x11::PlayKey::register(pressed, shortcut)?,
+                _key: x11::GlobalKey::register(pressed, shortcut)?,
             })
         }
     }
@@ -80,7 +80,7 @@ impl Device {
         }
     }
 
-    pub fn record(&mut self) -> Result<()> {
+    pub fn record(&mut self) -> Result<[bool; 256]> {
         match self {
             Self::Wayland(device) => device.record(),
             Self::X11(device) => device.record(),

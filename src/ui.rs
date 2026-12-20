@@ -152,8 +152,10 @@ impl App {
     ) -> Element<'a, Message> {
         let colors = self.palette();
         let focused = self.tab_navigation && self.focus == Some(c);
-        let primary = matches!(c, Control::Apply)
-            || c == Control::Theme(self.prefs.dark)
+        let primary = matches!(c, Control::Apply | Control::Allow | Control::Release)
+            || (c == Control::RecordDelay && self.prefs.record_delay)
+            || (c == Control::PlayDelay && self.prefs.play_delay)
+            || (c == Control::Updates && self.prefs.check_updates)
             || matches!(c, Control::Bind(b) if self.editor.as_ref().and_then(|e| e.capture) == Some(b))
             || (c == Control::Midi && self.pads.output.is_some())
             || matches!(c, Control::Stop | Control::Discard | Control::Assign)
@@ -239,7 +241,19 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let header = row![
         image(&app.icons.logo).width(32).height(32),
         text("TaskCraft").font(BOLD).size(19),
-        text(env!("CARGO_PKG_VERSION")).size(12).color(colors.dim),
+        if let updates::Status::Available(version) = &app.updates {
+            app.action_button(
+                Release,
+                text(short(&format!("Get {version}"), 14)).size(12).into(),
+                116,
+                false,
+            )
+        } else {
+            text(env!("CARGO_PKG_VERSION"))
+                .size(12)
+                .color(colors.dim)
+                .into()
+        },
         Space::new().width(Fill),
         app.icon_button(
             Open,
@@ -280,10 +294,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let mut label = short(&app.name, 24);
     let mut ms = tape.duration_ms;
     let mut count = tape.events.len();
-    let mut hint = if app.shortcut_busy && !app.error {
-        format!("Global {play} is unavailable. Use Play in TaskCraft.")
-    } else if app.notice.is_empty() {
-        format!("{record} records after 3 seconds. Avoid typing passwords.")
+    let busy = [Binding::Record, Binding::Play]
+        .into_iter()
+        .filter(|&b| matches!(app.keys[b as usize], Some(Err(()))))
+        .map(|b| app.prefs.key(b).to_string())
+        .collect::<Vec<_>>();
+    let mut hint = if !busy.is_empty() && !app.error {
+        format!(
+            "Global shortcut unavailable ({}). Change it in Settings.",
+            busy.join(", ")
+        )
     } else {
         short(&app.notice, 94)
     };
@@ -294,7 +314,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
         if s.recording {
             count = p.count.load(Relaxed) as usize;
         }
-        if !p.ready.load(Relaxed) && pad.is_none() {
+        if !p.ready.load(Relaxed) && s.countdown {
             let time = 3u64.saturating_sub(s.started.elapsed().as_secs()).max(1);
             let mode = if s.recording { "Recording" } else { "Playback" };
             label = format!("{mode} in {time}…");
@@ -438,18 +458,14 @@ pub fn view(app: &App) -> Element<'_, Message> {
     } else if app.pads.visible {
         body = body.push(pad_panel(app));
     } else {
-        body = body
-            .push(transport)
-            .push(settings)
-            .push(
-                text(hint)
-                    .size(12)
-                    .color(if app.error || app.shortcut_busy {
-                        colors.error
-                    } else {
-                        colors.dim
-                    }),
-            );
+        body = body.push(transport).push(settings);
+        if !hint.is_empty() {
+            body = body.push(text(hint).size(12).color(if app.error || !busy.is_empty() {
+                colors.error
+            } else {
+                colors.dim
+            }));
+        }
     }
     container(body)
         .padding(16)
@@ -463,6 +479,72 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .into()
 }
 
+fn theme_slider<'a>(app: &App, editor: &Editor, toolbar: &icons::Toolbar) -> Element<'a, Message> {
+    use crate::theme_slider::WIDTH;
+    use iced::widget::{slider, stack};
+    let c = app.palette();
+    let focused = app.tab_navigation && matches!(app.focus, Some(Control::Theme(_)));
+    let dark = app.prefs.dark;
+    let label = |icon: &image::Handle, title: &'static str| {
+        container(
+            row![
+                image(icon.clone()).width(16).height(16),
+                text(title).size(13).font(BOLD)
+            ]
+            .spacing(7)
+            .align_y(Center),
+        )
+        .center_x(Fill)
+        .center_y(30)
+    };
+    let track = slider(
+        0..=WIDTH,
+        (editor.theme.position * 2.0).round() as u16,
+        Message::Slide,
+    )
+    .height(30)
+    .on_release(Message::Settle)
+    .style(move |_, status| {
+        let mut style = slider::default(&iced::Theme::Dark, status);
+        let fill = if dark { BLUE } else { color!(0xD5E4FF) };
+        let edge = if dark {
+            color!(0x4574C5)
+        } else {
+            color!(0x7198DB)
+        };
+        style.rail.width = 30.0;
+        style.rail.backgrounds = (c.panel.into(), c.panel.into());
+        style.rail.border = Border {
+            color: c.edge,
+            width: 1.0,
+            radius: 8.into(),
+        };
+        style.handle.shape = slider::HandleShape::Rectangle {
+            width: WIDTH / 2,
+            border_radius: 8.into(),
+        };
+        style.handle.background = fill.into();
+        style.handle.border_color = if focused || status != slider::Status::Active {
+            c.focus
+        } else {
+            edge
+        };
+        style.handle.border_width = if focused || status == slider::Status::Dragged {
+            2.0
+        } else {
+            1.0
+        };
+        style
+    });
+    stack![
+        track,
+        row![label(&toolbar.moon, "Dark"), label(&toolbar.sun, "Light")].height(30),
+    ]
+    .width(Fill)
+    .height(30)
+    .into()
+}
+
 fn settings_panel<'a>(
     app: &'a App,
     editor: &Editor,
@@ -470,19 +552,29 @@ fn settings_panel<'a>(
 ) -> Element<'a, Message> {
     use Control::*;
     let c = app.palette();
-    let mode = |dark, label: &'static str| {
-        let icons = if dark == app.prefs.dark {
-            &app.icons.dark
-        } else {
-            toolbar
-        };
-        let icon = if dark { &icons.moon } else { &icons.sun };
-        let glyph = image(icon.clone()).width(16).height(16);
-        let item = row![glyph, text(label).font(BOLD).size(13)]
-            .spacing(7)
-            .align_y(Center);
-        app.action_button(Theme(dark), item.into(), 84, false)
-    };
+    if editor.consent {
+        let prompt = column![
+            text("Check for updates?").size(19).font(BOLD),
+            text("After you save, TaskCraft will ask GitHub for the latest version now and each time it starts.").size(14),
+            text("TaskCraft sends no recordings or telemetry. You choose whether to download an update.").size(13).color(c.dim),
+            Space::new().height(Fill),
+            row![
+                Space::new().width(Fill),
+                app.control(Cancel, "Keep off", "", 100),
+                app.control(Allow, "Allow", "", 82),
+            ].spacing(8),
+        ].spacing(16);
+        return container(prompt)
+            .padding(22)
+            .width(Fill)
+            .height(Fill)
+            .style(move |_| container::Style {
+                background: Some(c.base.into()),
+                text_color: Some(c.ink),
+                ..Default::default()
+            })
+            .into();
+    }
     let field = |binding: Binding| {
         let listening = editor.capture == Some(binding);
         let value = if listening {
@@ -503,51 +595,62 @@ fn settings_panel<'a>(
         .width(Fill)
         .align_y(Center)
     };
-    let pair = |left, right| row![field(left), field(right)].spacing(26);
-    let hint = if !app.notice.is_empty() {
-        short(&app.notice, 56)
-    } else if editor.capture == Some(Binding::Back) {
-        "Press a shortcut or click the field to cancel.".into()
-    } else if editor.capture.is_some() {
-        "Press a shortcut. Esc cancels.".into()
-    } else {
-        String::new()
+    let pair = |left, right| row![field(left), field(right)].spacing(16);
+    let toggle = |action, label: &'static str, on: bool, value: &'static str| {
+        let content = row![
+            text(label).size(13),
+            Space::new().width(Fill),
+            text(if on { value } else { "Off" }).font(BOLD).size(13)
+        ]
+        .align_y(Center)
+        .padding([0, 10]);
+        app.action_button(action, content.into(), Fill, false)
+    };
+    let status = match &app.updates {
+        updates::Status::Off => "On",
+        updates::Status::Checking => "Checking",
+        updates::Status::Current => "Current",
+        updates::Status::Available(_) => "New version",
+        updates::Status::Failed => "Failed",
     };
     let body = column![
         row![
             image(&toolbar.settings).width(18).height(18),
             text("Settings").font(BOLD).size(19),
             Space::new().width(Fill),
-            mode(true, "Dark"),
-            mode(false, "Light"),
         ]
         .spacing(8)
         .align_y(Center),
-        Space::new().height(1),
         row![
-            text("Shortcuts").font(BOLD).size(14),
-            Space::new().width(Fill),
-            text("Select a shortcut to change it.")
-                .size(12)
-                .color(c.dim)
+            toggle(RecordDelay, "Record delay", app.prefs.record_delay, "3 s"),
+            toggle(PlayDelay, "Playback delay", app.prefs.play_delay, "3 s"),
         ]
-        .align_y(Center),
+        .spacing(16),
+        row![
+            toggle(Updates, "Update checks", app.prefs.check_updates, status),
+            theme_slider(app, editor, toolbar),
+        ]
+        .spacing(16),
         pair(Binding::Record, Binding::Open),
         pair(Binding::Play, Binding::Save),
         pair(Binding::Stop, Binding::Back),
-        text(hint)
-            .size(12)
-            .color(if app.error { c.error } else { c.dim }),
-        Space::new().height(Fill),
-        row![
-            app.control(Defaults, "Reset defaults", "", 136),
-            Space::new().width(Fill),
-            app.control(Cancel, "Cancel", "", 82),
-            app.control(Apply, "Save", "", 82)
-        ]
-        .spacing(8),
-    ]
-    .spacing(9);
+    ];
+    let body = if app.error {
+        body.push(text(short(&app.notice, 56)).size(12).color(c.error))
+    } else {
+        body
+    };
+    let body = body
+        .push(
+            row![
+                app.control(Defaults, "Reset defaults", "", 136),
+                Space::new().width(Fill),
+                app.control(Cancel, "Cancel", "", 82),
+                app.control(Apply, "Save", "", 82)
+            ]
+            .spacing(8),
+        )
+        .spacing(if app.error { 5 } else { 9 });
     container(body)
         .padding(16)
         .width(Fill)

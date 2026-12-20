@@ -24,12 +24,16 @@ pub struct Progress {
 }
 
 pub enum Job {
-    Record,
+    Record {
+        delay: bool,
+    },
     Play {
         tape: Arc<Tape>,
         speed: u32,
         repeats: u32,
-        pads: Option<PadOutput>,
+        delay: bool,
+        output: Option<PadOutput>,
+        midi: bool,
     },
 }
 
@@ -43,19 +47,31 @@ pub struct Session {
     pub progress: Arc<Progress>,
     pub started: Instant,
     pub recording: bool,
+    pub countdown: bool,
     pub worker: JoinHandle<std::result::Result<Outcome, String>>,
+}
+
+impl Job {
+    fn countdown(&self) -> bool {
+        match self {
+            Self::Record { delay } => *delay,
+            Self::Play { delay, midi, .. } => *delay && !midi,
+        }
+    }
 }
 
 impl Session {
     pub fn start(job: Job, stop: Shortcut) -> Self {
         let started = Instant::now();
-        let recording = matches!(job, Job::Record);
+        let recording = matches!(job, Job::Record { .. });
+        let countdown = job.countdown();
         let progress = Arc::<Progress>::default();
         let state = progress.clone();
         let worker = thread::spawn(move || run(job, &state, stop).map_err(|e| e.to_string()));
         Self {
             started,
             recording,
+            countdown,
             progress,
             worker,
         }
@@ -63,13 +79,17 @@ impl Session {
 }
 
 fn run(job: Job, state: &Progress, shortcut: Shortcut) -> Result<Outcome> {
-    let pads = match &job {
-        Job::Play { pads, .. } => pads.as_ref(),
-        Job::Record => None,
+    let (output, instant) = match &job {
+        Job::Play { output, midi, .. } => (output.as_ref(), *midi),
+        Job::Record { .. } => (None, false),
     };
-    let instant = pads.is_some();
     let absolute = matches!(&job, Job::Play { tape, .. } if !instant && tape.absolute_pointer());
-    let mut device = Device::open(matches!(job, Job::Record), pads, absolute, shortcut)?;
+    let mut device = Device::open(
+        matches!(job, Job::Record { .. }),
+        output,
+        absolute,
+        shortcut,
+    )?;
     let stop_code = device.stop_code();
     if let Job::Play { tape, .. } = &job {
         let mut held = crate::settings::ModifiersDown::default();
@@ -85,7 +105,7 @@ fn run(job: Job, state: &Progress, shortcut: Shortcut) -> Result<Outcome> {
     }
     let mut pending = Vec::new();
     let deadline = Instant::now() + Duration::from_secs(3);
-    while !instant && Instant::now() < deadline {
+    while job.countdown() && Instant::now() < deadline {
         if state.stop.load(Relaxed) || device.poll(&mut pending)? {
             return Ok(Outcome::Cancelled);
         }
@@ -93,8 +113,10 @@ fn run(job: Job, state: &Progress, shortcut: Shortcut) -> Result<Outcome> {
     }
     state.ready.store(true, Relaxed);
     match job {
-        Job::Record => {
-            device.record()?;
+        Job::Record { .. } => {
+            // Ignore keys held when recording starts, including repeats of the Record shortcut.
+            let mut held = device.record()?;
+            let mut pressed = [false; 256];
             let start = Instant::now();
             let mut tape = Tape::new();
             loop {
@@ -102,6 +124,17 @@ fn run(job: Job, state: &Progress, shortcut: Shortcut) -> Result<Outcome> {
                 let ms = start.elapsed().as_millis().min(MAX_MS as u128) as u32;
                 tape.duration_ms = ms;
                 for action in pending.drain(..) {
+                    if let Action::Key(code, _, down) = action {
+                        let key = usize::from(code);
+                        if held[key] {
+                            held[key] = down;
+                            continue;
+                        }
+                        if !down && !pressed[key] {
+                            continue;
+                        }
+                        pressed[key] = down;
+                    }
                     if tape.events.len() == MAX_EVENTS {
                         break;
                     }
@@ -242,6 +275,24 @@ fn play_once(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn independent_countdowns_never_delay_midi() {
+        for delay in [false, true] {
+            assert_eq!(Job::Record { delay }.countdown(), delay);
+            for midi in [false, true] {
+                let job = Job::Play {
+                    tape: Arc::new(Tape::new()),
+                    speed: 100,
+                    repeats: 1,
+                    output: None,
+                    delay,
+                    midi,
+                };
+                assert_eq!(job.countdown(), delay && !midi);
+            }
+        }
+    }
+
     #[test]
     fn repeat_key_down_needs_one_release() {
         let mut held = Vec::new();

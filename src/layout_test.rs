@@ -25,12 +25,26 @@ fn compact_layout_fits_both_themes() {
             .into(),
     );
     drop(fonts);
-    let mut renderer = Renderer::new(ui::MONO, Pixels(16.0));
-    let mut app = App::new();
     let size = Size::new(464., 296.);
-    for dark in [true, false] {
+    for (dark, settings, consent, name) in [
+        (true, false, false, "graphite.rgba"),
+        (false, false, false, "paper.rgba"),
+        (true, true, false, "settings.rgba"),
+        (false, true, false, "settings-light.rgba"),
+        (true, true, true, "consent.rgba"),
+    ] {
+        let mut renderer = Renderer::new(ui::MONO, Pixels(16.0));
+        let mut app = App::new();
         app.prefs.dark = dark;
-        if !dark {
+        app.editor = settings.then_some(Editor {
+            original: app.prefs,
+            capture: None,
+            consent,
+            theme: theme_slider::Slider::new(dark),
+        });
+        app.prefs.play_delay = settings && !dark;
+        app.prefs.check_updates = !consent && dark;
+        if !dark && !settings {
             app.name = "Monthly reporting with a very long file name.taskcraft".into();
             let tape = Arc::make_mut(&mut app.tape);
             tape.duration_ms = 86312;
@@ -46,9 +60,14 @@ fn compact_layout_fits_both_themes() {
         );
         let body = &node.children()[0];
         let sections = body.children();
-        assert_eq!(sections.len(), 5);
-        for (row, min) in sections.iter().zip([32., 76., 40., 30., 15.]) {
-            assert!(row.bounds().height >= min, "{:?}", row.bounds());
+        if settings {
+            assert_eq!(sections.last().unwrap().bounds().height, 30.);
+            assert!(body.bounds().height <= size.height);
+        } else {
+            assert_eq!(sections.len(), if app.notice.is_empty() { 4 } else { 5 });
+            for (row, min) in sections.iter().zip([32., 76., 40., 30., 15.]) {
+                assert!(row.bounds().height >= min, "{:?}", row.bounds());
+            }
         }
         if let Some(dir) = std::env::var_os("TASKCRAFT_RENDER_DIR") {
             let theme = if dark {
@@ -78,7 +97,6 @@ fn compact_layout_fits_both_themes() {
                 &iced::Rectangle::with_size(size),
             );
             let pixels = renderer.screenshot(Size::new(464, 296), 1.0, iced::Color::BLACK);
-            let name = if dark { "graphite.rgba" } else { "paper.rgba" };
             std::fs::write(Path::new(&dir).join(name), pixels).unwrap();
         }
     }
@@ -127,4 +145,61 @@ fn toolbar_tooltips_work_even_when_save_is_disabled() {
             assert_eq!(overlay.is_some(), after_delay);
         }
     }
+}
+
+#[test]
+fn theme_slider_accepts_clicks_and_drags_in_settings() {
+    use iced::mouse::{Button, Cursor, Event};
+
+    let mut app = App::new();
+    let _ = app.handle(Message::Press(Control::Settings));
+    let renderer = Renderer::new(ui::MONO, Pixels(16.0));
+    let viewport = iced::Rectangle::with_size(Size::new(464., 296.));
+    let mut tree = Tree::new(app.view().as_widget());
+    let mut pointer = |app: &mut App, x: f32, event: Event| {
+        let mut messages = vec![];
+        let mut root = app.view();
+        tree.diff(root.as_widget());
+        let node = root.as_widget_mut().layout(
+            &mut tree,
+            &renderer,
+            &layout::Limits::new(Size::ZERO, viewport.size()),
+        );
+        let layout = Layout::new(&node);
+        let switches = layout.children().next().unwrap().children().nth(2).unwrap();
+        let slider = switches.children().nth(1).unwrap().bounds();
+        assert_eq!(slider.size(), Size::new(208., 30.));
+        root.as_widget_mut().update(
+            &mut tree,
+            &iced::Event::Mouse(event),
+            layout,
+            Cursor::Available(iced::Point::new(slider.x + x, slider.center_y())),
+            &renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut iced::advanced::Shell::new(&mut messages),
+            &viewport,
+        );
+        drop(root);
+        for message in messages {
+            let _ = app.handle(message);
+        }
+    };
+    pointer(&mut app, 160., Event::ButtonPressed(Button::Left));
+    pointer(&mut app, 160., Event::ButtonReleased(Button::Left));
+    assert!(!app.prefs.dark);
+    let _ = app.handle(Message::Frame(
+        time::Instant::now() + Duration::from_secs(1),
+    ));
+    assert_eq!(app.editor.as_ref().unwrap().theme.position, 104.);
+    pointer(&mut app, 155., Event::ButtonPressed(Button::Left));
+    pointer(
+        &mut app,
+        72.,
+        Event::CursorMoved {
+            position: iced::Point::ORIGIN,
+        },
+    );
+    assert_eq!(app.editor.as_ref().unwrap().theme.position, 21.);
+    pointer(&mut app, 72., Event::ButtonReleased(Button::Left));
+    assert!(app.prefs.dark);
 }

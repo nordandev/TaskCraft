@@ -15,12 +15,12 @@ impl PadOutput {
     }
 }
 
-pub struct PlayKey {
+pub struct GlobalKey {
     id: u32,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
-impl PlayKey {
+impl GlobalKey {
     pub fn register(
         pressed: iced::futures::channel::oneshot::Sender<()>,
         shortcut: Shortcut,
@@ -62,7 +62,7 @@ impl PlayKey {
     }
 }
 
-impl Drop for PlayKey {
+impl Drop for GlobalKey {
     fn drop(&mut self) {
         if let Some(worker) = self.worker.take() {
             if !worker.is_finished() {
@@ -171,8 +171,9 @@ impl Device {
         }
     }
 
-    pub fn record(&mut self) -> Result<()> {
+    pub fn record(&mut self) -> Result<[bool; 256]> {
         unsafe {
+            let held = std::array::from_fn(|vk| GetAsyncKeyState(vk as i32) < 0);
             let module = GetModuleHandleW(null_mut());
             for (slot, (kind, callback)) in self.hooks.iter_mut().zip([
                 (
@@ -186,8 +187,8 @@ impl Device {
                     return Err(io::Error::last_os_error().into());
                 }
             }
+            Ok(held)
         }
-        Ok(())
     }
 
     pub fn poll(&self, out: &mut Vec<Action>) -> Result<bool> {

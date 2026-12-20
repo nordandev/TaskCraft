@@ -14,7 +14,7 @@
   <a href="#windows"><img alt="Windows x64 and ARM64" src="https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-2f7bf5?style=flat-square"></a>
   <a href="#platforms"><img alt="Linux X11 and Wayland" src="https://img.shields.io/badge/Linux-X11%20%7C%20Wayland-2f7bf5?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square"></a>
-  <a href="https://github.com/nordandev/TaskCraft/releases/tag/0.1.1"><img alt="TaskCraft 0.1.1" src="https://img.shields.io/badge/release-0.1.1-007ec6?style=flat-square"></a>
+  <a href="https://github.com/nordandev/TaskCraft/releases/tag/0.2.0"><img alt="TaskCraft 0.2.0" src="https://img.shields.io/badge/release-0.2.0-007ec6?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -45,26 +45,26 @@
     </td>
     <td width="25%" valign="top">
       <h3>Local files</h3>
-      Save a recording as a <code>.taskcraft</code> file and open it again later. TaskCraft runs offline.
+      Save a recording as a <code>.taskcraft</code> file and open it again later. Recording and playback work offline.
     </td>
   </tr>
 </table>
 
 ## Installation
 
-Download [TaskCraft 0.1.1](https://github.com/nordandev/TaskCraft/releases/tag/0.1.1). You can check your download against `SHA256SUMS.txt` on the release page.
+Download [TaskCraft 0.2.0](https://github.com/nordandev/TaskCraft/releases/tag/0.2.0). You can check your download against `SHA256SUMS.txt` on the release page.
 
 ### Windows
 
-Choose x64 for Intel or AMD processors and ARM64 for Windows on Arm. If you installed 0.1.0, close TaskCraft and uninstall it from Settings > Apps > Installed apps before running the new installer. If you ran 0.1.0 directly from the extracted ZIP, you can skip that step.
+Choose x64 for Intel or AMD processors and ARM64 for Windows on Arm. If you installed 0.1.0 or 0.1.1, close TaskCraft and uninstall it from Settings > Apps > Installed apps before running the 0.2.0 installer. Skip this step if you used a portable copy.
 
 | Download | x64 | ARM64 |
 | :--- | :--- | :--- |
-| Setup wizard | [Setup EXE](https://github.com/nordandev/TaskCraft/releases/download/0.1.1/TaskCraft-0.1.1-x64-setup.exe) | [Setup EXE](https://github.com/nordandev/TaskCraft/releases/download/0.1.1/TaskCraft-0.1.1-arm64-setup.exe) |
-| Windows Installer | [MSI](https://github.com/nordandev/TaskCraft/releases/download/0.1.1/TaskCraft-0.1.1-x64.msi) | [MSI](https://github.com/nordandev/TaskCraft/releases/download/0.1.1/TaskCraft-0.1.1-arm64.msi) |
-| Run without installing | [Portable EXE](https://github.com/nordandev/TaskCraft/releases/download/0.1.1/TaskCraft-0.1.1-x64-portable.exe) | [Portable EXE](https://github.com/nordandev/TaskCraft/releases/download/0.1.1/TaskCraft-0.1.1-arm64-portable.exe) |
+| Setup wizard | [Setup EXE](https://github.com/nordandev/TaskCraft/releases/download/0.2.0/TaskCraft-0.2.0-x64-setup.exe) | [Setup EXE](https://github.com/nordandev/TaskCraft/releases/download/0.2.0/TaskCraft-0.2.0-arm64-setup.exe) |
+| Windows Installer | [MSI](https://github.com/nordandev/TaskCraft/releases/download/0.2.0/TaskCraft-0.2.0-x64.msi) | [MSI](https://github.com/nordandev/TaskCraft/releases/download/0.2.0/TaskCraft-0.2.0-arm64.msi) |
+| Run without installing | [Portable EXE](https://github.com/nordandev/TaskCraft/releases/download/0.2.0/TaskCraft-0.2.0-x64-portable.exe) | [Portable EXE](https://github.com/nordandev/TaskCraft/releases/download/0.2.0/TaskCraft-0.2.0-arm64-portable.exe) |
 
-Use either Setup or MSI. Both install TaskCraft for your Windows account. Open Start and type `TaskCraft` to launch it. To uninstall, close TaskCraft and remove it from Settings > Apps > Installed apps. This removes your preferences and keeps your saved macros and MIDI sets.
+Use either Setup or MSI. Both install TaskCraft in `Program Files\TaskCraft` for all users. Each Windows account has its own settings. Open Start and type `TaskCraft` to launch it. To uninstall, close TaskCraft and remove it from Settings > Apps > Installed apps. This removes preferences from all user profiles and keeps saved macros and MIDI sets.
 
 ### Linux
 
@@ -73,14 +73,14 @@ TaskCraft uses ALSA for MIDI and the desktop portal for file dialogs. On Arch Li
 To run the AppImage, open a terminal in the download folder.
 
 ```sh
-chmod +x TaskCraft-0.1.1-linux-x86_64.AppImage
-./TaskCraft-0.1.1-linux-x86_64.AppImage
+chmod +x TaskCraft-0.2.0-linux-x86_64.AppImage
+./TaskCraft-0.2.0-linux-x86_64.AppImage
 ```
 
 If your system cannot mount an AppImage, use the archive. Extract it into an empty folder.
 
 ```sh
-tar -xzf TaskCraft-0.1.1-linux-x86_64.tar.gz
+tar -xzf TaskCraft-0.2.0-linux-x86_64.tar.gz
 ./taskcraft
 ```
 
@@ -104,18 +104,20 @@ Mouse positions are screen coordinates. On Wayland, import keyboard actions and 
 
 ## Shortcuts
 
-Click the gear to open Settings. Choose Dark or Light, click a shortcut and press the new keys. Save keeps your changes. Reset defaults restores the original theme and shortcuts when you save.
+Click the gear to open Settings. Click or drag the theme switch to choose Dark or Light. To change a shortcut, click it and press the new keys. Click Save to keep your changes or Reset defaults and then Save to restore all settings.
+
+Recording and playback start immediately by default. Turn on Record delay or Playback delay for a three-second countdown. You can set each delay separately.
 
 | Default key | Where it works | Action |
 | :--- | :--- | :--- |
-| `F8` | TaskCraft window | Start recording after three seconds |
-| `F9` | Any window | Start playback after three seconds if a macro is ready |
+| `F8` | Any window | Start recording |
+| `F9` | Any window | Play the current macro |
 | `F10` | Any window | Stop recording or playback, or cancel the countdown |
 | `Ctrl+O` | TaskCraft window | Open a macro or MIDI set |
 | `Ctrl+S` | TaskCraft window | Save a macro or MIDI set |
 | `Esc` | Settings or MIDI panel | Cancel changes in Settings or leave the MIDI panel |
 
-For Play and Stop, use a function key or hold Ctrl or Alt with a letter or digit. Windows reserves F12 for debugging. If another program uses your Play shortcut, choose a different one or click Play and switch windows during the countdown.
+For Record, Play and Stop, use a function key or hold Ctrl or Alt with a letter or digit. Windows reserves F12 for debugging. If another program uses one of your shortcuts, choose a different one. If you used a single letter for Record in 0.1.1, TaskCraft assigns an unused function key instead.
 
 Use Tab or Shift+Tab to move between controls and Enter or Space to activate one. A mouse click hides the focus ring.
 
@@ -145,13 +147,15 @@ TaskCraft uses the Wayland window backend when a Wayland display is available. I
 - Recording and global shortcuts need read access to a keyboard under `/dev/input/`. Mouse recording also needs read access to the mouse event device.
 - Playback needs read and write access to `/dev/uinput`. TaskCraft leaves device permissions unchanged. Run it as your regular user.
 - Put the pointer at the original starting position before pressing `F9`. Most mice report relative movement. Pointer acceleration can change where the cursor lands. Virtual mice that report absolute coordinates use a separate event format. Touchpad gestures are unsupported.
-- The focused app can also receive your Play and Stop shortcuts. Choose keys that the app does not use. Stop recording before locking your screen or switching users.
+- The focused app can also receive your Record, Play and Stop shortcuts. Choose keys that the app does not use. Stop recording before locking your screen or switching users.
 
 ## Privacy
 
-TaskCraft collects no telemetry and does not check for updates. Recordings stay in memory until you save them.
+TaskCraft collects no telemetry. Recordings stay in memory until you save them.
 
-TaskCraft stores your theme and shortcuts in `%LOCALAPPDATA%\dev.nordan.TaskCraft.json` on Windows and `$XDG_CONFIG_HOME/dev.nordan.TaskCraft.json` on Linux. If `XDG_CONFIG_HOME` is unset, it uses `~/.config`.
+By default, TaskCraft checks GitHub for updates at startup. GitHub sees your IP address and the request headers. TaskCraft sends no macros or settings and never downloads updates automatically. To turn off the check, open Settings, set Update checks to Off and click Save. See the [privacy policy](PRIVACY.md) for details.
+
+TaskCraft stores your preferences in `%LOCALAPPDATA%\dev.nordan.TaskCraft.json` on Windows and `$XDG_CONFIG_HOME/dev.nordan.TaskCraft.json` on Linux. If `XDG_CONFIG_HOME` is unset, it uses `~/.config`.
 
 Both `.taskcraft` and `.taskpads` files store keystrokes in plain JSON. Avoid typing passwords while recording. Only play files you trust. A macro can type commands and click buttons in the active window.
 

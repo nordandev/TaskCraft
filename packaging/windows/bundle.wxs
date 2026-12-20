@@ -16,8 +16,10 @@
     <util:RegistrySearch Id="LegacyInstall" Root="HKCU"
         Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Nordan.TaskCraft"
         Value="UninstallString" Variable="LegacyInstalled" Result="exists" />
+    <util:RegistrySearch Id="PerUserInstall" Root="HKCU" Key="Software\Nordan.TaskCraft"
+        Value="Version" Variable="PerUserInstalled" Win64="yes" Result="exists" />
     <bal:Condition Message="Uninstall the previous TaskCraft installation in Windows Settings first. Your saved macros will stay in place.">
-      WixBundleInstalled OR NOT LegacyInstalled
+      WixBundleInstalled OR (NOT LegacyInstalled AND NOT PerUserInstalled)
     </bal:Condition>
     <Chain>
       <MsiPackage SourceFile="$(var.Msi)" DisplayInternalUI="no" Vital="yes" Compressed="yes"

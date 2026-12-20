@@ -14,7 +14,9 @@ use settings::{Binding, Editor, Preferences, Shortcut};
 #[cfg_attr(target_os = "linux", path = "linux.rs")]
 mod platform;
 mod tape;
+mod theme_slider;
 mod ui;
+mod updates;
 #[cfg(any(target_os = "linux", test))]
 mod wayland_input;
 
@@ -79,6 +81,11 @@ enum Control {
     Save,
     Settings,
     Theme(bool),
+    RecordDelay,
+    PlayDelay,
+    Updates,
+    Allow,
+    Release,
     Bind(Binding),
     Defaults,
     Apply,
@@ -99,10 +106,14 @@ enum Message {
     Press(Control),
     PointerPressed,
     Key(keyboard::Event),
-    GlobalPlay(u64, bool),
+    Global(u64, Binding, bool),
+    Checked(u64, updates::Status),
     MidiHit(midi::Hit),
     Opened(window::Id),
     Scale(window::Id, f32),
+    Slide(u16),
+    Settle,
+    Frame(time::Instant),
     Tick,
 }
 
@@ -111,9 +122,11 @@ struct App {
     editor: Option<Editor>,
     pads: midi::Pads,
     playing_pad: Option<usize>,
-    play_key: Option<platform::PlayKey>,
+    playback_output: Option<platform::PadOutput>,
+    keys: [Option<std::result::Result<platform::GlobalKey, ()>>; 2],
     registration: u64,
-    shortcut_busy: bool,
+    updates: updates::Status,
+    check_id: u64,
     icons: icons::Icons,
     tape: Arc<Tape>,
     name: String,
@@ -130,7 +143,7 @@ struct App {
 }
 
 impl App {
-    fn boot() -> Self {
+    fn boot() -> (Self, Task<Message>) {
         let mut app = Self::new();
         match Preferences::load() {
             Ok(prefs) => app.prefs = prefs,
@@ -139,7 +152,8 @@ impl App {
                 app.error = true;
             }
         }
-        app
+        let check = app.sync_updates();
+        (app, check)
     }
 
     fn new() -> Self {
@@ -148,9 +162,11 @@ impl App {
             editor: None,
             pads: midi::Pads::default(),
             playing_pad: None,
-            play_key: None,
+            playback_output: None,
+            keys: Default::default(),
             registration: 0,
-            shortcut_busy: false,
+            updates: updates::Status::Off,
+            check_id: 0,
             icons: icons::Icons::new(1.0),
             tape: Arc::new(Tape::new()),
             name: "No recording".into(),
@@ -197,6 +213,9 @@ impl App {
         if self.session.is_some() {
             subs.push(time::every(Duration::from_millis(40)).map(|_| Message::Tick));
         }
+        if self.editor.as_ref().is_some_and(|e| e.theme.moving()) {
+            subs.push(window::frames().map(Message::Frame));
+        }
         Subscription::batch(subs)
     }
 
@@ -208,8 +227,25 @@ impl App {
         if self.session.is_some() {
             return matches!(c, Stop | Close);
         }
-        if self.editor.is_some() {
-            return matches!(c, Theme(_) | Bind(_) | Defaults | Apply | Cancel | Close);
+        if let Some(editor) = &self.editor {
+            if editor.consent {
+                return matches!(c, Cancel | Allow | Close);
+            }
+            return matches!(
+                c,
+                Theme(_)
+                    | RecordDelay
+                    | PlayDelay
+                    | Updates
+                    | Bind(_)
+                    | Defaults
+                    | Apply
+                    | Cancel
+                    | Close
+            );
+        }
+        if c == Release {
+            return matches!(self.updates, updates::Status::Available(_));
         }
         if self.pads.visible {
             return match c {
@@ -293,12 +329,15 @@ impl App {
             Key::Named(Named::Tab) => {
                 self.tab_navigation = true;
                 let mut order = vec![
+                    Release,
                     Open,
                     Save,
                     Midi,
                     Settings,
-                    Theme(true),
-                    Theme(false),
+                    RecordDelay,
+                    PlayDelay,
+                    Updates,
+                    Theme(!self.prefs.dark),
                     Bind(Binding::Record),
                     Bind(Binding::Open),
                     Bind(Binding::Play),
@@ -324,6 +363,7 @@ impl App {
                     More,
                     Cancel,
                     Apply,
+                    Allow,
                     Discard,
                 ];
                 order.retain(|c| self.enabled(*c));
@@ -337,6 +377,11 @@ impl App {
                 self.focus = Some(order[index]);
                 None
             }
+            Key::Named(Named::ArrowLeft | Named::ArrowRight)
+                if matches!(self.focus, Some(Theme(_))) =>
+            {
+                Some(Theme(matches!(key, Key::Named(Named::ArrowLeft))))
+            }
             Key::Named(Named::Enter | Named::Space) => self.focus,
             Key::Named(Named::Escape) if self.confirm.is_some() => Some(Cancel),
             _ if self.editor.is_some() => None,
@@ -348,37 +393,48 @@ impl App {
         }
     }
 
-    fn release_play_key(&mut self) {
-        self.play_key = None;
-        self.shortcut_busy = false;
+    fn release_keys(&mut self) {
+        self.keys = Default::default();
         self.registration = self.registration.wrapping_add(1);
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
-        if !self.enabled(Control::Play) {
-            if self.play_key.is_some() || self.shortcut_busy {
-                self.release_play_key();
+        if self.closing || !self.enabled(Control::Record) {
+            if self.keys.iter().any(Option::is_some) {
+                self.release_keys();
             }
             return task;
         }
-        if self.play_key.is_some() || self.shortcut_busy {
-            return task;
+        let mut tasks = vec![task];
+        for binding in [Binding::Record, Binding::Play] {
+            if !self.enabled(binding.action()) || self.keys[binding as usize].is_some() {
+                continue;
+            }
+            let (sender, receiver) = iced::futures::channel::oneshot::channel();
+            let key = self.prefs.key(binding);
+            self.keys[binding as usize] = Some(match platform::GlobalKey::register(sender, key) {
+                Ok(key) => {
+                    let id = self.registration;
+                    tasks.push(Task::perform(receiver, move |r| {
+                        Message::Global(id, binding, r.is_ok())
+                    }));
+                    Ok(key)
+                }
+                Err(_) => Err(()),
+            });
         }
-        let (sender, receiver) = iced::futures::channel::oneshot::channel();
-        match platform::PlayKey::register(sender, self.prefs.key(Binding::Play)) {
-            Ok(key) => {
-                self.play_key = Some(key);
-                let id = self.registration;
-                Task::batch([
-                    task,
-                    Task::perform(receiver, move |r| Message::GlobalPlay(id, r.is_ok())),
-                ])
-            }
-            Err(_) => {
-                self.shortcut_busy = true;
-                task
-            }
+        Task::batch(tasks)
+    }
+
+    fn sync_updates(&mut self) -> Task<Message> {
+        self.check_id = self.check_id.wrapping_add(1);
+        if self.prefs.check_updates {
+            self.updates = updates::Status::Checking;
+            updates::check(self.check_id)
+        } else {
+            self.updates = updates::Status::Off;
+            Task::none()
         }
     }
 
@@ -386,21 +442,47 @@ impl App {
         use Control::*;
         let clicked_stop = matches!(message, Message::Press(Stop));
         let action = match message {
+            Message::Frame(now) => {
+                if let Some(editor) = &mut self.editor {
+                    editor.theme.step(self.prefs.dark, now);
+                }
+                return Task::none();
+            }
+            Message::Slide(x) => {
+                if let Some(editor) = &mut self.editor
+                    && !editor.consent
+                {
+                    editor.theme.drag(x);
+                    editor.capture = None;
+                }
+                return Task::none();
+            }
+            Message::Settle => {
+                let Some(dark) = self.editor.as_mut().and_then(|e| e.theme.release()) else {
+                    return Task::none();
+                };
+                Theme(dark)
+            }
             Message::MidiHit(hit) => {
                 self.pad_hit(hit);
                 return Task::none();
             }
-            Message::GlobalPlay(id, pressed) => {
+            Message::Checked(id, status) => {
+                if self.check_id == id && self.updates == updates::Status::Checking {
+                    self.updates = status;
+                }
+                return Task::none();
+            }
+            Message::Global(id, binding, pressed) => {
                 // A previous file or a dismissed dialog may still have a queued notification.
-                if id != self.registration || self.play_key.is_none() {
+                if id != self.registration || !matches!(self.keys[binding as usize], Some(Ok(_))) {
                     return Task::none();
                 }
                 if !pressed {
-                    self.release_play_key();
-                    self.shortcut_busy = true;
+                    self.keys[binding as usize] = Some(Err(()));
                     return Task::none();
                 }
-                Play
+                binding.action()
             }
             Message::Opened(id) => {
                 return window::scale_factor(id).map(move |scale| Message::Scale(id, scale));
@@ -458,8 +540,28 @@ impl App {
             self.error = false;
             match action {
                 Theme(dark) => {
+                    editor.theme.settle(dark);
+                    self.focus = Some(Theme(!dark));
                     self.prefs.dark = dark;
                     editor.capture = None;
+                }
+                RecordDelay | PlayDelay | Updates => {
+                    editor.capture = None;
+                    self.focus = Some(action);
+                    match action {
+                        RecordDelay => self.prefs.record_delay ^= true,
+                        PlayDelay => self.prefs.play_delay ^= true,
+                        _ if self.prefs.check_updates => self.prefs.check_updates = false,
+                        _ => {
+                            editor.consent = true;
+                            self.focus = Some(Cancel);
+                        }
+                    }
+                }
+                Allow | Cancel if editor.consent => {
+                    self.prefs.check_updates = action == Allow;
+                    editor.consent = false;
+                    self.focus = Some(Updates);
                 }
                 Bind(binding) => {
                     editor.capture = (editor.capture != Some(binding)).then_some(binding);
@@ -467,6 +569,7 @@ impl App {
                 }
                 Defaults => {
                     self.prefs = Preferences::default();
+                    editor.theme.settle(self.prefs.dark);
                     editor.capture = None;
                 }
                 Apply => {
@@ -475,8 +578,12 @@ impl App {
                         self.error = true;
                         return Task::none();
                     }
+                    let changed = self.prefs.check_updates != editor.original.check_updates;
                     self.editor = None;
                     self.focus = Some(Settings);
+                    if changed {
+                        return self.sync_updates();
+                    }
                 }
                 Cancel | Close => {
                     self.prefs = editor.original;
@@ -519,23 +626,35 @@ impl App {
         self.notice.clear();
         self.error = false;
         match action {
+            Release => {
+                if let Err(e) = updates::open() {
+                    self.error = true;
+                    self.notice = e.to_string();
+                }
+            }
             Settings => {
                 self.editor = Some(Editor {
                     original: self.prefs,
                     capture: None,
+                    consent: false,
+                    theme: theme_slider::Slider::new(self.prefs.dark),
                 });
                 self.focus = None;
             }
             Record | Play => {
-                self.release_play_key();
+                self.release_keys();
                 let job = if action == Record {
-                    Job::Record
+                    Job::Record {
+                        delay: self.prefs.record_delay,
+                    }
                 } else {
                     Job::Play {
                         tape: self.tape.clone(),
                         speed: SPEEDS[self.speed],
                         repeats: REPEATS[self.repeats],
-                        pads: None,
+                        delay: self.prefs.play_delay,
+                        midi: false,
+                        output: self.playback_output.clone(),
                     }
                 };
                 self.session = Some(Session::start(job, self.prefs.key(Binding::Stop)));
@@ -544,7 +663,7 @@ impl App {
             Midi | Scan | NextPort | Connect | Learn | Assign | PreviousPad | NextPad | Remove
             | Undo => return self.pad_action(action),
             Save | Open => {
-                self.release_play_key();
+                self.release_keys();
                 let result = if self.pads.visible {
                     self.pad_file(action == Save)
                 } else {
@@ -556,7 +675,11 @@ impl App {
                     self.error = true;
                 }
             }
-            Close => return iced::exit(),
+            Close => {
+                // Release the global shortcuts before Iced shuts down its event loop.
+                self.closing = true;
+                return iced::exit();
+            }
             Slower => self.speed -= 1,
             Faster => self.speed += 1,
             Fewer => self.repeats -= 1,
@@ -596,11 +719,18 @@ impl App {
             self.notice = "Macro saved.".into();
         } else {
             self.tape = Arc::new(Tape::open(&path, self.prefs.key(Binding::Stop))?);
+            self.prepare_playback();
             self.notice = "Only play macros from people you trust.".into();
         }
         self.name = file_name(&path);
         self.dirty = !save && import::format(&path).is_some();
         Ok(())
+    }
+
+    fn prepare_playback(&mut self) {
+        // Wayland needs time to discover the virtual devices before the first event.
+        // If access fails, Play retries and reports the error in the recorder.
+        self.playback_output = platform::PadOutput::prepare(self.tape.absolute_pointer()).ok();
     }
 
     fn finish(&mut self) {
@@ -611,6 +741,7 @@ impl App {
         self.notice = match session.worker.join() {
             Ok(Ok(Outcome::Recorded(tape, limited))) if !tape.events.is_empty() => {
                 self.tape = Arc::new(tape);
+                self.prepare_playback();
                 self.dirty = true;
                 self.name = "Unsaved recording".into();
                 if limited {
@@ -738,7 +869,7 @@ impl App {
         };
         let index = pads.selected;
         let tape = pads.bindings[index].tape.clone();
-        self.release_play_key();
+        self.release_keys();
         self.playing_pad = Some(index);
         self.focus = None;
         self.error = false;
@@ -747,7 +878,9 @@ impl App {
                 tape,
                 speed: SPEEDS[self.speed],
                 repeats: 1,
-                pads: Some(output),
+                delay: false,
+                midi: true,
+                output: Some(output),
             },
             self.prefs.key(Binding::Stop),
         ));
@@ -786,6 +919,39 @@ mod tests {
     use crate::tape::Action;
 
     #[test]
+    fn delays_and_update_consent_are_separate_unsaved_changes() {
+        use Control::*;
+        let mut app = App::new();
+        assert!(app.enabled(Record));
+        let press = |app: &mut App, c| {
+            let _ = app.handle(Message::Press(c));
+        };
+        press(&mut app, Settings);
+        assert!(!app.enabled(Record));
+        press(&mut app, PlayDelay);
+        assert!(app.prefs.play_delay && !app.prefs.record_delay);
+        press(&mut app, RecordDelay);
+        assert!(app.prefs.play_delay && app.prefs.record_delay);
+        assert!(app.prefs.check_updates);
+        press(&mut app, Updates);
+        assert!(!app.prefs.check_updates);
+        press(&mut app, Updates);
+        assert!(!app.prefs.check_updates && !app.enabled(Apply));
+        press(&mut app, Cancel);
+        assert!(!app.prefs.check_updates);
+        press(&mut app, Updates);
+        press(&mut app, Allow);
+        assert!(app.prefs.check_updates);
+        assert_eq!(app.updates, updates::Status::Off);
+        press(&mut app, Cancel);
+        assert_eq!(app.prefs, Preferences::default());
+        app.prefs.check_updates = false;
+        let _ = app.sync_updates();
+        let _ = app.handle(Message::Checked(0, updates::Status::Current));
+        assert_eq!(app.updates, updates::Status::Off);
+    }
+
+    #[test]
     fn play_requires_a_macro_and_no_confirmation() {
         let mut app = App::new();
         assert!(!app.enabled(Control::Play));
@@ -804,8 +970,8 @@ mod tests {
             .events
             .push((0, Action::Move(1, 1)));
         let old = app.registration;
-        app.release_play_key();
-        let _ = app.handle(Message::GlobalPlay(old, true));
+        app.release_keys();
+        let _ = app.handle(Message::Global(old, Binding::Play, true));
         assert!(app.session.is_none());
     }
 
@@ -829,13 +995,13 @@ mod tests {
     #[test]
     fn theme_switch_preserves_speed_and_repeat_count() {
         let mut app = App::new();
-        let _ = app.update(Message::Press(Control::Faster));
-        let _ = app.update(Message::Press(Control::More));
-        let _ = app.update(Message::Press(Control::Settings));
-        let _ = app.update(Message::Press(Control::Theme(false)));
+        let _ = app.handle(Message::Press(Control::Faster));
+        let _ = app.handle(Message::Press(Control::More));
+        let _ = app.handle(Message::Press(Control::Settings));
+        let _ = app.handle(Message::Press(Control::Theme(false)));
         assert!(!app.prefs.dark);
         assert_eq!((SPEEDS[app.speed], REPEATS[app.repeats]), (125, 2));
-        let _ = app.update(Message::Press(Control::Cancel));
+        let _ = app.handle(Message::Press(Control::Cancel));
         assert!(app.prefs.dark);
     }
 }

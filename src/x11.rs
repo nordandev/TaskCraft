@@ -72,12 +72,12 @@ fn grab(conn: &RustConnection, root: u32, key: u8, shortcut: Shortcut) -> Result
     Ok(())
 }
 
-pub struct PlayKey {
+pub struct GlobalKey {
     socket: std::os::unix::net::UnixStream,
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
-impl PlayKey {
+impl GlobalKey {
     pub fn register(
         pressed: iced::futures::channel::oneshot::Sender<()>,
         shortcut: Shortcut,
@@ -101,7 +101,7 @@ impl PlayKey {
     }
 }
 
-impl Drop for PlayKey {
+impl Drop for GlobalKey {
     fn drop(&mut self) {
         // Closing the dedicated X11 connection releases the grabs and wakes wait_for_event.
         let _ = self.socket.shutdown(std::net::Shutdown::Both);
@@ -136,7 +136,8 @@ impl Device {
         })
     }
 
-    pub fn record(&self) -> Result<()> {
+    pub fn record(&self) -> Result<[bool; 256]> {
+        let keys = self.conn.query_keymap()?.reply()?.keys;
         self.conn.xinput_xi_query_version(2, 1)?.reply()?;
         self.conn
             .xinput_xi_select_events(
@@ -153,7 +154,7 @@ impl Device {
                 }],
             )?
             .check()?;
-        Ok(())
+        Ok(std::array::from_fn(|k| keys[k / 8] & (1 << (k % 8)) != 0))
     }
 
     fn pointer(&self, out: &mut Vec<Action>) -> Result<()> {

@@ -219,12 +219,12 @@ fn shortcut_pressed(inputs: &mut [Source], shortcut: Hotkey) -> Result<bool> {
     Ok(false)
 }
 
-pub struct PlayKey {
+pub struct GlobalKey {
     cancel: UnixStream,
     worker: Option<JoinHandle<()>>,
 }
 
-impl PlayKey {
+impl GlobalKey {
     pub fn register(pressed: Sender<()>, binding: Shortcut) -> Result<Self> {
         let shortcut = Hotkey::new(binding)?;
         let mut inputs = sources(shortcut, false)?;
@@ -260,7 +260,7 @@ impl PlayKey {
     }
 }
 
-impl Drop for PlayKey {
+impl Drop for GlobalKey {
     fn drop(&mut self) {
         let _ = self.cancel.shutdown(std::net::Shutdown::Both);
         if let Some(worker) = self.worker.take() {
@@ -289,7 +289,6 @@ impl Device {
     ) -> Result<Self> {
         let stop = Hotkey::new(binding)?;
         let inputs = sources(stop, false)?;
-        // Give the compositor the countdown to discover the virtual devices.
         let output = if recording {
             None
         } else {
@@ -306,10 +305,11 @@ impl Device {
         })
     }
 
-    pub fn record(&mut self) -> Result<()> {
+    pub fn record(&mut self) -> Result<[bool; 256]> {
         self.inputs = sources(self.stop, true)?;
         self.recording = true;
-        Ok(())
+        // Frame already drops evdev repeat events.
+        Ok([false; 256])
     }
 
     pub fn poll(&mut self, out: &mut Vec<Action>) -> Result<bool> {

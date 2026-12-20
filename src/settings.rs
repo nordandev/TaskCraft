@@ -103,14 +103,17 @@ impl Shortcut {
         }
         if !function
             && self.mods & (CTRL | ALT) == 0
-            && matches!(binding, Binding::Play | Binding::Stop)
+            && matches!(binding, Binding::Record | Binding::Play | Binding::Stop)
         {
             return Err("Use a function key or add Ctrl or Alt.".into());
         }
         if (self.vk == 115 && self.mods & ALT != 0) || (function && self.mods == (CTRL | ALT)) {
             return Err("Choose a shortcut that the system does not use.".into());
         }
-        if cfg!(windows) && self.vk == 123 && matches!(binding, Binding::Play | Binding::Stop) {
+        if cfg!(windows)
+            && self.vk == 123
+            && matches!(binding, Binding::Record | Binding::Play | Binding::Stop)
+        {
             return Err("Windows reserves F12 for debugging.".into());
         }
         Ok(())
@@ -136,13 +139,26 @@ impl fmt::Display for Shortcut {
 #[serde(deny_unknown_fields)]
 pub struct Preferences {
     pub dark: bool,
+    #[serde(default)]
+    pub record_delay: bool,
+    #[serde(default)]
+    pub play_delay: bool,
+    #[serde(default = "updates_by_default")]
+    pub check_updates: bool,
     keys: [Shortcut; 6],
+}
+
+fn updates_by_default() -> bool {
+    true
 }
 
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             dark: true,
+            record_delay: false,
+            play_delay: false,
+            check_updates: updates_by_default(),
             keys: [
                 (119, 0),
                 (120, 0),
@@ -182,10 +198,22 @@ impl Preferences {
             return Err("Settings file too large.".into());
         }
         let mut prefs: Self = tape::load_json(&path)?;
-        for binding in Binding::ALL {
-            prefs.assign(binding, prefs.key(binding))?;
-        }
+        prefs.validate()?;
         Ok(prefs)
+    }
+    fn validate(&mut self) -> Result<()> {
+        // A plain letter used to be a valid local Record key. Never grab it globally.
+        if self.key(Binding::Record).check(Binding::Record).is_err() {
+            self.keys[Binding::Record as usize] = (119..=123)
+                .chain(112..119)
+                .map(|vk| Shortcut { vk, mods: 0 })
+                .find(|&k| k.check(Binding::Record).is_ok() && self.find(k).is_none())
+                .ok_or("No available Record shortcut.")?;
+        }
+        for binding in Binding::ALL {
+            self.assign(binding, self.key(binding))?;
+        }
+        Ok(())
     }
     pub fn save(&self) -> Result<()> {
         if *self == Self::default() {
@@ -199,6 +227,8 @@ impl Preferences {
     }
 }
 
+pub const FILE_NAME: &str = "dev.nordan.TaskCraft.json";
+
 fn path() -> Result<PathBuf> {
     #[cfg(windows)]
     let dir = env::var_os("LOCALAPPDATA").map(PathBuf::from);
@@ -210,7 +240,7 @@ fn path() -> Result<PathBuf> {
     Ok(dir
         .filter(|d| d.is_absolute())
         .ok_or("Missing settings directory.")?
-        .join("dev.nordan.TaskCraft.json"))
+        .join(FILE_NAME))
 }
 
 pub fn clear() -> Result<()> {
@@ -223,6 +253,8 @@ pub fn clear() -> Result<()> {
 pub struct Editor {
     pub original: Preferences,
     pub capture: Option<Binding>,
+    pub consent: bool,
+    pub theme: crate::theme_slider::Slider,
 }
 
 pub fn modifier(code: u8) -> u8 {
@@ -271,5 +303,39 @@ impl ModifiersDown {
     }
     pub fn mask(&self) -> u8 {
         self.0.iter().fold(0, |mask, (_, flag)| mask | flag)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_preferences_keep_the_theme_and_safe_shortcuts() {
+        let mut prefs: Preferences = serde_json::from_str(
+            r#"{
+            "dark":false, "keys":[{"vk":65,"mods":0},{"vk":119,"mods":0},
+            {"vk":121,"mods":0},{"vk":79,"mods":2},{"vk":83,"mods":2},{"vk":27,"mods":0}]
+        }"#,
+        )
+        .unwrap();
+        prefs.validate().unwrap();
+        assert!(!prefs.dark && !prefs.record_delay && !prefs.play_delay && prefs.check_updates);
+        assert_eq!(prefs.key(Binding::Play).vk, 119);
+        assert_eq!(prefs.key(Binding::Record).vk, 120);
+        assert!(
+            prefs
+                .assign(Binding::Record, Shortcut { vk: b'R', mods: 0 })
+                .is_err()
+        );
+        let custom = Shortcut {
+            vk: b'R',
+            mods: CTRL,
+        };
+        prefs.assign(Binding::Record, custom).unwrap();
+        prefs.play_delay = true;
+        prefs.check_updates = false;
+        let saved = serde_json::to_string(&prefs).unwrap();
+        assert_eq!(serde_json::from_str::<Preferences>(&saved).unwrap(), prefs);
     }
 }

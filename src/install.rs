@@ -9,6 +9,14 @@ pub fn handle() -> bool {
     let Some(arg) = env::args_os().nth(1) else {
         return false;
     };
+    #[cfg(windows)]
+    if arg == "--purge-all-users" {
+        if let Err(e) = system::purge_all_users() {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+        return true;
+    }
     let installing = arg == "--install";
     let purge = arg == "--purge-data";
     if !installing && !purge && arg != "--uninstall" {
@@ -149,7 +157,7 @@ mod system {
     };
     use winreg::{
         RegKey,
-        enums::{HKEY_CURRENT_USER, REG_CREATED_NEW_KEY},
+        enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_CREATED_NEW_KEY},
     };
 
     const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Nordan.TaskCraft";
@@ -189,6 +197,12 @@ mod system {
     }
 
     pub fn register(target: &Path) -> Result<()> {
+        if RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey(r"Software\Nordan.TaskCraft")
+            .is_ok()
+        {
+            return Err("TaskCraft is already installed for all users.".into());
+        }
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let (key, disposition) = hkcu.create_subkey(KEY)?;
         if !matches!(disposition, REG_CREATED_NEW_KEY) {
@@ -209,6 +223,66 @@ mod system {
             hkcu.delete_subkey(KEY)?;
         }
         result
+    }
+
+    // MSI runs this on removal only. Keep the saved macros and pad sets.
+    pub fn purge_all_users() -> Result<()> {
+        use windows_sys::Win32::System::Environment::ExpandEnvironmentStringsW;
+        let profiles = RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList")?;
+        for sid in profiles.enum_keys() {
+            let profile = profiles.open_subkey(sid?)?;
+            let Ok(path) = profile.get_value::<String, _>("ProfileImagePath") else {
+                continue;
+            };
+            let source = HSTRING::from(path);
+            let mut buffer = vec![0u16; 32768];
+            // The returned character count includes the trailing null.
+            let count = unsafe {
+                ExpandEnvironmentStringsW(source.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32)
+            } as usize;
+            if count == 0 || count > buffer.len() {
+                return Err("Invalid Windows profile path.".into());
+            }
+            let root = PathBuf::from(String::from_utf16(&buffer[..count - 1])?);
+            if root.is_absolute() {
+                clear_profile(&root)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn clear_profile(root: &Path) -> io::Result<()> {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+            FILE_SHARE_READ, FILE_SHARE_WRITE,
+        };
+
+        // Hold each directory open without delete sharing so it cannot be
+        // swapped for a junction while the installer runs as SYSTEM.
+        let mut guards = Vec::new();
+        let mut dir = root.to_path_buf();
+        for part in ["", "AppData", "Local"] {
+            if !part.is_empty() {
+                dir.push(part);
+            }
+            let handle = fs::OpenOptions::new()
+                .access_mode(0)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(&dir);
+            let handle = match handle {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                other => other?,
+            };
+            let meta = handle.metadata()?;
+            if !meta.is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Ok(());
+            }
+            guards.push(handle);
+        }
+        remove_file(&dir.join(crate::settings::FILE_NAME))
     }
 
     pub fn uninstall(_target: &Path) -> Result<()> {
