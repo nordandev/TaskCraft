@@ -1,7 +1,7 @@
 # Made by Nordan
 [package]
 name = "taskcraft-pack"
-version = "0.3.0"
+version = "1.0.0"
 edition = "2024"
 publish = false
 

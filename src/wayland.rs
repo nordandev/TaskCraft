@@ -125,6 +125,12 @@ struct Hotkey {
 
 impl Hotkey {
     fn new(binding: Shortcut) -> Result<Self> {
+        if let Some(button) = binding.mouse_button() {
+            return Ok(Self {
+                key: KeyCode(BUTTONS[usize::from(button - 1)]),
+                mods: 0,
+            });
+        }
         let code = crate::import::evdev(binding.vk).ok_or("Unsupported Wayland shortcut.")?;
         Ok(Self {
             key: KeyCode(u16::from(code)),

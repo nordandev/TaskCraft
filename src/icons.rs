@@ -9,6 +9,8 @@ struct Variant {
     midi: &'static [u8],
     save: &'static [u8],
     clear: &'static [u8],
+    clicker: &'static [u8],
+    back: &'static [u8],
     settings: &'static [u8],
     sun: &'static [u8],
     moon: &'static [u8],
@@ -24,6 +26,8 @@ macro_rules! variant {
             midi: include_bytes!(concat!(env!("OUT_DIR"), "/midi-", $small, ".rgba")),
             save: include_bytes!(concat!(env!("OUT_DIR"), "/save-", $small, ".rgba")),
             clear: include_bytes!(concat!(env!("OUT_DIR"), "/clear-", $small, ".rgba")),
+            clicker: include_bytes!(concat!(env!("OUT_DIR"), "/clicker-", $small, ".rgba")),
+            back: include_bytes!(concat!(env!("OUT_DIR"), "/back-", $small, ".rgba")),
             settings: include_bytes!(concat!(env!("OUT_DIR"), "/settings-", $small, ".rgba")),
             sun: include_bytes!(concat!(env!("OUT_DIR"), "/sun-", $small, ".rgba")),
             moon: include_bytes!(concat!(env!("OUT_DIR"), "/moon-", $small, ".rgba")),
@@ -56,6 +60,8 @@ pub struct Toolbar {
     pub open: Handle,
     pub save: Handle,
     pub clear: Handle,
+    pub clicker: Handle,
+    pub back: Handle,
     pub midi: Handle,
     pub settings: Handle,
     pub sun: Handle,
@@ -77,6 +83,8 @@ impl Icons {
                 open: tinted(v.open),
                 save: tinted(v.save),
                 clear: tinted(v.clear),
+                clicker: tinted(v.clicker),
+                back: tinted(v.back),
                 midi: tinted(v.midi),
                 settings: tinted(v.settings),
                 sun: tinted(v.sun),
@@ -92,11 +100,12 @@ impl Icons {
 
     pub fn window(scale: f32) -> window::Icon {
         let v = variant(scale);
-        // Winit sets ICON_SMALL on Windows. X11 also uses this icon in the task switcher.
+        // X11 shares one icon between the title bar, panel and task switcher.
         let (size, rgba) = if cfg!(windows) {
             (v.size, v.caption)
         } else {
-            (v.size * 2, v.logo)
+            let large = variant(scale.max(2.0));
+            (large.size * 2, large.logo)
         };
         window::icon::from_rgba(rgba.to_vec(), size, size).expect("Invalid embedded icon")
     }
@@ -109,7 +118,7 @@ fn icons_match_monitor_scale() {
         assert_eq!(v.logo.len(), pixels * 16);
         assert_eq!(v.caption.len(), pixels * 4);
         for icon in [
-            v.logo, v.caption, v.open, v.save, v.clear, v.settings, v.sun, v.moon,
+            v.logo, v.caption, v.open, v.save, v.clear, v.clicker, v.back, v.midi, v.settings, v.sun, v.moon,
         ] {
             assert_eq!(icon[3], 0);
             assert!(

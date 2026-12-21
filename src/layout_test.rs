@@ -26,33 +26,77 @@ fn compact_layout_fits_both_themes() {
     );
     drop(fonts);
     let size = Size::new(464., 296.);
-    for (dark, settings, consent, name) in [
-        (true, false, false, "graphite.rgba"),
-        (false, false, false, "paper.rgba"),
-        (true, true, false, "settings.rgba"),
-        (false, true, false, "settings-light.rgba"),
-        (true, true, true, "consent.rgba"),
+    for (dark, name) in [
+        (true, "graphite"),
+        (false, "paper"),
+        (true, "settings"),
+        (false, "settings-light"),
+        (true, "consent"),
+        (true, "recorder"),
+        (false, "playback"),
+        (true, "midi"),
+        (true, "clicker"),
+        (false, "clicker-light"),
     ] {
+        let consent = name == "consent";
+        let settings = consent || name.starts_with("settings");
         let mut renderer = Renderer::new(ui::MONO, Pixels(16.0));
         let mut app = App::new();
         app.prefs.dark = dark;
-        app.prefs.play_delay = settings && !dark;
-        app.prefs.sounds = dark;
+        app.prefs.record_delay = settings && !dark;
+        app.prefs.sounds = !dark;
         app.prefs.check_updates = !consent && dark;
         if settings && dark {
-            app.updates = updates::Status::Checking;
+            app.updates = updates::Status::Current;
         }
         if settings {
             let mut editor = Editor::new(app.prefs);
             editor.consent = consent;
             app.editor = Some(editor);
         }
-        if !dark && !settings {
+        if name == "paper" {
             app.name = "Monthly reporting with a very long file name.taskcraft".into();
             let tape = Arc::make_mut(&mut app.tape);
             tape.duration_ms = 86312;
             tape.events.push((11111, tape::Action::Move(0, 0)));
             app.notice = "F9 plays in any window. Ctrl+S saves the macro.".into();
+        }
+        if matches!(name, "recorder" | "playback" | "midi") {
+            sample_macro(&mut app);
+        }
+        if name == "playback" {
+            let progress = Arc::<engine::Progress>::default();
+            progress.ready.store(true, Relaxed);
+            progress.pass.store(2, Relaxed);
+            progress.elapsed.store(5260, Relaxed);
+            app.repeats = 2;
+            app.session = Some(Session {
+                progress,
+                started: time::Instant::now(),
+                recording: false,
+                countdown: false,
+                worker: std::thread::spawn(|| Ok(Outcome::Finished)),
+            });
+        }
+        if name == "midi" {
+            app.pads.visible = true;
+            for (note, label) in [(36, "Export"), (38, "Next layer")] {
+                app.pads.bindings.push(midi::Binding {
+                    pad: serde_json::from_value(serde_json::json!({
+                        "channel": 1, "cc": false, "number": note
+                    })).unwrap(),
+                    name: format!("{label}.taskcraft"),
+                    tape: app.tape.clone(),
+                });
+            }
+        }
+        if name.starts_with("clicker") {
+            app.clicker_open = true;
+            if !dark {
+                app.prefs.clicker.rate = clicker::MAX_RATE;
+                app.prefs.clicker.limit = 5000;
+                app.prefs.clicker.double = true;
+            }
         }
         let mut root = app.view();
         let mut tree = Tree::new(root.as_widget());
@@ -67,15 +111,25 @@ fn compact_layout_fits_both_themes() {
             if !consent {
                 for section in &sections[1..4] {
                     for option in section.children() {
-                        assert_eq!(option.bounds().width, 208.);
+                        assert_eq!(option.bounds().width, 220.);
                         assert!(option.bounds().height >= 24.);
                     }
                 }
             }
             assert_eq!(sections.last().unwrap().bounds().height, 30.);
             assert!(body.bounds().height <= size.height);
+        } else if app.clicker_open {
+            assert_eq!(sections.len(), 5);
+            assert_eq!(sections[4].bounds().height, 40.);
+            assert!(sections[4].bounds().y + 40. <= body.bounds().height);
+        } else if app.pads.visible {
+            let rows = sections[1].children();
+            assert_eq!(rows[0].bounds().height, 30.);
+            assert_eq!(rows[2].bounds().height, 30.);
+            assert!(rows[3].bounds().height >= 15.);
         } else {
-            assert_eq!(sections.len(), if app.notice.is_empty() { 4 } else { 5 });
+            let hint = !app.notice.is_empty() || app.session.is_some();
+            assert_eq!(sections.len(), if hint { 5 } else { 4 });
             for (row, min) in sections.iter().zip([32., 76., 40., 30., 15.]) {
                 assert!(row.bounds().height >= min, "{:?}", row.bounds());
             }
@@ -108,8 +162,22 @@ fn compact_layout_fits_both_themes() {
                 &iced::Rectangle::with_size(size),
             );
             let pixels = renderer.screenshot(Size::new(464, 296), 1.0, iced::Color::BLACK);
-            std::fs::write(Path::new(&dir).join(name), pixels).unwrap();
+            std::fs::write(Path::new(&dir).join(format!("{name}.rgba")), pixels).unwrap();
         }
+    }
+}
+
+fn sample_macro(app: &mut App) {
+    app.name = "Export.taskcraft".into();
+    let tape = Arc::make_mut(&mut app.tape);
+    for (start, steps) in [(0, 62), (1350, 36), (2210, 85), (4120, 56), (5310, 74), (7240, 43)] {
+        for i in 0..steps {
+            tape.events.push((start + i * 14, tape::Action::Move(120 + i as i32, 240)));
+        }
+        let at = start + steps * 14;
+        tape.events.push((at, tape::Action::Button(1, true)));
+        tape.events.push((at + 90, tape::Action::Button(1, false)));
+        tape.duration_ms = at + 90;
     }
 }
 
@@ -131,7 +199,7 @@ fn toolbar_tooltips_work_with_an_update_and_disabled_buttons() {
     let layout = Layout::new(&node);
     let header = layout.children().next().unwrap().children().next().unwrap();
     let buttons: Vec<_> = header.children().skip(4).collect();
-    assert_eq!(buttons.len(), 5);
+    assert_eq!(buttons.len(), 6);
     for button in buttons {
         assert_eq!(button.bounds().size(), Size::new(30., 30.));
         let cursor = iced::mouse::Cursor::Available(button.bounds().center());
@@ -180,8 +248,9 @@ fn theme_slider_accepts_clicks_and_drags_in_settings() {
             &layout::Limits::new(Size::ZERO, viewport.size()),
         );
         let layout = Layout::new(&node);
-        let switches = layout.children().next().unwrap().children().next().unwrap();
-        let slider = switches.children().nth(1).unwrap().bounds();
+        let switches = layout.children().next().unwrap().children().nth(1).unwrap();
+        let theme = switches.children().nth(1).unwrap();
+        let slider = theme.children().next().unwrap().bounds();
         assert_eq!(slider.size(), Size::new(208., 30.));
         root.as_widget_mut().update(
             &mut tree,

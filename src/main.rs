@@ -1,6 +1,7 @@
 // Made by Nordan
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod clicker;
 mod engine;
 mod icons;
 mod import;
@@ -63,6 +64,15 @@ fn main() -> iced::Result {
             exit_on_close_request: false,
             position: window::Position::Centered,
             icon: Some(icons::Icons::window(1.0)),
+            #[cfg(target_os = "linux")]
+            platform_specific: window::settings::PlatformSpecific {
+                application_id: if std::env::var_os("APPIMAGE").is_some() {
+                    "TaskCraft".into()
+                } else {
+                    "dev.nordan.TaskCraft".into()
+                },
+                ..Default::default()
+            },
             ..Default::default()
         })
         .run()
@@ -70,6 +80,14 @@ fn main() -> iced::Result {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Control {
+    Clicker,
+    Click,
+    PickInput,
+    ClickMode,
+    ClickRate,
+    ClickDelay,
+    LessClicks,
+    MoreClicks,
     Midi,
     Scan,
     NextPort,
@@ -89,7 +107,6 @@ enum Control {
     AutoTrim,
     Sounds,
     RecordDelay,
-    PlayDelay,
     Updates,
     Allow,
     Release,
@@ -111,11 +128,14 @@ enum Control {
 #[derive(Clone, Debug)]
 enum Message {
     Press(Control),
-    PointerPressed,
+    PointerPressed(Option<iced::mouse::Button>),
+    Rate(u8),
+    SaveRate,
     Key(keyboard::Event),
     Global(u64, Binding, bool),
     Checked(u64, updates::Status),
     MidiHit(midi::Hit),
+    MidiScanned(midi::Scan),
     Opened(window::Id),
     Scale(window::Id, f32),
     Slide(u16),
@@ -130,7 +150,9 @@ struct App {
     pads: midi::Pads,
     playing_pad: Option<usize>,
     playback_output: Option<platform::PadOutput>,
-    keys: [Option<std::result::Result<platform::GlobalKey, ()>>; 2],
+    keys: [Option<std::result::Result<platform::GlobalKey, ()>>; Binding::ALL.len()],
+    clicker_open: bool,
+    picking_input: bool,
     registration: u64,
     updates: updates::Status,
     check_id: u64,
@@ -182,6 +204,8 @@ impl App {
             playing_pad: None,
             playback_output: None,
             keys: Default::default(),
+            clicker_open: false,
+            picking_input: false,
             registration: 0,
             updates: updates::Status::Off,
             check_id: 0,
@@ -204,6 +228,7 @@ impl App {
     fn title(&self) -> String {
         let stop = self.prefs.key(Binding::Stop);
         match &self.session {
+            Some(_) if self.clicker_open => format!("TaskCraft  |  Auto clicker  |  {stop} to stop"),
             Some(s) if s.recording => format!("TaskCraft  |  Recording  |  {stop} to stop"),
             Some(_) => format!("TaskCraft  |  Playing  |  {stop} to stop"),
             None => "TaskCraft".into(),
@@ -214,9 +239,11 @@ impl App {
         let mut subs = vec![
             keyboard::listen().map(Message::Key),
             iced::event::listen_with(|event, _, id| match event {
-                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(_))
-                | iced::Event::Touch(iced::touch::Event::FingerPressed { .. }) => {
-                    Some(Message::PointerPressed)
+                iced::Event::Mouse(iced::mouse::Event::ButtonPressed(button)) => {
+                    Some(Message::PointerPressed(Some(button)))
+                }
+                iced::Event::Touch(iced::touch::Event::FingerPressed { .. }) => {
+                    Some(Message::PointerPressed(None))
                 }
                 iced::Event::Window(window::Event::Opened { .. }) => Some(Message::Opened(id)),
                 iced::Event::Window(window::Event::Rescaled(scale)) => {
@@ -256,21 +283,32 @@ impl App {
                     | AutoTrim
                     | Sounds
                     | RecordDelay
-                    | PlayDelay
                     | Updates
-                    | Bind(_)
+                    | Bind(Binding::Record | Binding::Play | Binding::Stop | Binding::Clicker)
                     | Defaults
                     | Apply
                     | Cancel
                     | Close
             );
         }
+        if self.picking_input {
+            return c == Close;
+        }
+        if self.clicker_open {
+            return match c {
+                Clicker | Click | PickInput | ClickMode | ClickRate | ClickDelay | Settings | Close => true,
+                LessClicks => self.prefs.clicker.limit > 0,
+                MoreClicks => self.prefs.clicker.limit < *clicker::LIMITS.last().unwrap(),
+                _ => false,
+            };
+        }
         if c == Release {
             return self.prefs.check_updates && self.updates == updates::Status::InstallFailed;
         }
         if self.pads.visible {
             return match c {
-                Midi | Settings | Close | Open | Scan => true,
+                Midi | Settings | Close | Open => true,
+                Scan => !self.pads.scanning,
                 Save => self.pads.dirty || !self.pads.bindings.is_empty(),
                 NextPort => self.pads.ports.len() > 1 && !self.pads.connected(),
                 Connect => !self.pads.ports.is_empty(),
@@ -288,7 +326,7 @@ impl App {
             Faster => self.speed + 1 < SPEEDS.len(),
             More => self.repeats + 1 < REPEATS.len(),
             Fewer => self.repeats > 0,
-            Open | Record | Settings | Close | Midi => true,
+            Open | Record | Settings | Close | Midi | Clicker | Click => true,
             _ => false,
         }
     }
@@ -304,6 +342,19 @@ impl App {
         else {
             return None;
         };
+        if self.picking_input {
+            if matches!(key, Key::Named(Named::Escape)) {
+                self.picking_input = false;
+                self.notice.clear();
+                self.error = false;
+            } else if let Some(target) = clicker::keyboard_target(&key) {
+                self.pick_input(target);
+            } else {
+                self.notice = "Use a letter, digit, arrow, F-key, Space or Enter.".into();
+                self.error = true;
+            }
+            return None;
+        }
         if matches!(key, Key::Named(Named::Tab))
             && let Some(editor) = self.editor.as_mut()
         {
@@ -319,7 +370,7 @@ impl App {
                 Key::Named(
                     Named::Shift | Named::Alt | Named::Control | Named::Super | Named::Meta,
                 ) => return None,
-                Key::Named(Named::Escape) if binding != Binding::Back => {
+                Key::Named(Named::Escape) => {
                     editor.capture = None;
                     self.notice.clear();
                     self.error = false;
@@ -354,22 +405,27 @@ impl App {
                     Open,
                     Save,
                     Clear,
+                    Clicker,
                     Midi,
                     Settings,
-                    Theme(!self.prefs.dark),
                     Source,
-                    AutoTrim,
+                    Theme(!self.prefs.dark),
                     RecordDelay,
-                    PlayDelay,
-                    Updates,
                     Sounds,
+                    Updates,
+                    AutoTrim,
                     Bind(Binding::Record),
-                    Bind(Binding::Open),
                     Bind(Binding::Play),
-                    Bind(Binding::Save),
                     Bind(Binding::Stop),
-                    Bind(Binding::Back),
+                    Bind(Binding::Clicker),
                     Defaults,
+                    PickInput,
+                    ClickMode,
+                    ClickRate,
+                    LessClicks,
+                    MoreClicks,
+                    ClickDelay,
+                    Click,
                     NextPort,
                     Scan,
                     Connect,
@@ -391,7 +447,7 @@ impl App {
                     Allow,
                     Discard,
                 ];
-                order.retain(|c| self.enabled(*c));
+                order.retain(|c| self.enabled(*c) && (*c != Click || self.clicker_open));
                 if modifiers.shift() {
                     order.reverse();
                 }
@@ -407,11 +463,21 @@ impl App {
             {
                 Some(Theme(matches!(key, Key::Named(Named::ArrowLeft))))
             }
+            Key::Named(Named::ArrowLeft | Named::ArrowRight) if self.focus == Some(ClickRate) => {
+                let delta = if matches!(key, Key::Named(Named::ArrowLeft)) { -1 } else { 1 };
+                let rate = self.prefs.clicker.rate.saturating_add_signed(delta);
+                self.prefs.clicker.rate = rate.clamp(1, clicker::MAX_RATE);
+                self.save_clicker();
+                None
+            }
             Key::Named(Named::Enter | Named::Space) => self.focus,
             Key::Named(Named::Escape) if self.confirm.is_some() => Some(Cancel),
             _ if self.editor.is_some() => None,
             _ if self.confirm.is_some() => (binding == Some(Binding::Back)).then_some(Cancel),
             _ => match binding? {
+                Binding::Back if self.clicker_open => Some(Clicker),
+                Binding::Clicker if matches!(self.keys[Binding::Clicker as usize], Some(Ok(_))) => None,
+                Binding::Clicker if self.clicker_open && self.session.is_some() => Some(Stop),
                 Binding::Back if !self.pads.visible => None,
                 action => Some(action.action()),
             },
@@ -426,15 +492,17 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
         let task = Task::batch([task, self.advance_update()]);
-        if self.closing || !self.enabled(Control::Record) {
+        let clicking = self.clicker_open && self.session.is_some();
+        if self.closing || !(self.enabled(Control::Click) || clicking) {
             if self.keys.iter().any(Option::is_some) {
                 self.release_keys();
             }
             return task;
         }
         let mut tasks = vec![task];
-        for binding in [Binding::Record, Binding::Play] {
-            if !self.enabled(binding.action()) || self.keys[binding as usize].is_some() {
+        for binding in [Binding::Record, Binding::Play, Binding::Clicker] {
+            let active = self.enabled(binding.action()) || (clicking && binding == Binding::Clicker);
+            if !active || self.keys[binding as usize].is_some() {
                 continue;
             }
             let (sender, receiver) = iced::futures::channel::oneshot::channel();
@@ -461,6 +529,7 @@ impl App {
             && self.session.is_none()
             && self.confirm.is_none()
             && self.editor.is_none()
+            && !self.clicker_open
             && !self.pads.learning
             && self.pads.pending.is_none()
     }
@@ -507,10 +576,43 @@ impl App {
         }
     }
 
+    fn save_clicker(&mut self) {
+        self.error = self.prefs.save().is_err();
+        self.notice = if self.error {
+            "Could not save auto clicker settings.".into()
+        } else {
+            String::new()
+        };
+    }
+
+    fn pick_input(&mut self, target: Shortcut) {
+        let next = clicker::Options { target, ..self.prefs.clicker };
+        if let Err(e) = next.validate(self.prefs.key(Binding::Stop)) {
+            self.error = true;
+            self.notice = e.to_string();
+            return;
+        }
+        self.prefs.clicker = next;
+        self.picking_input = false;
+        self.save_clicker();
+    }
+
     fn handle(&mut self, message: Message) -> Task<Message> {
         use Control::*;
         let clicked_stop = matches!(message, Message::Press(Stop));
         let action = match message {
+            Message::Rate(rate) => {
+                if self.enabled(ClickRate) {
+                    self.prefs.clicker.rate = rate.clamp(1, clicker::MAX_RATE);
+                }
+                return Task::none();
+            }
+            Message::SaveRate => {
+                if self.enabled(ClickRate) {
+                    self.save_clicker();
+                }
+                return Task::none();
+            }
             Message::Frame(now) => {
                 if let Some(editor) = &mut self.editor {
                     editor.step(self.prefs.dark, now);
@@ -536,6 +638,18 @@ impl App {
                 self.pad_hit(hit);
                 return Task::none();
             }
+            Message::MidiScanned(scan) => {
+                if let Err(e) = self.pads.scanned(scan)
+                    && self.pads.visible
+                {
+                    self.error = true;
+                    self.notice = e.to_string();
+                }
+                if self.focus.is_some_and(|c| !self.enabled(c)) {
+                    self.focus = None;
+                }
+                return Task::none();
+            }
             Message::Checked(id, status) => {
                 if self.check_id == id
                     && matches!(self.updates, updates::Status::Checking | updates::Status::Downloading)
@@ -557,10 +671,18 @@ impl App {
                     self.keys[binding as usize] = Some(Err(()));
                     return Task::none();
                 }
-                binding.action()
+                if binding == Binding::Clicker && self.clicker_open && self.session.is_some() {
+                    self.release_keys();
+                    Stop
+                } else {
+                    binding.action()
+                }
             }
             Message::Opened(id) => {
-                return window::scale_factor(id).map(move |scale| Message::Scale(id, scale));
+                let scale = window::scale_factor(id).map(move |scale| Message::Scale(id, scale));
+                #[cfg(windows)]
+                let scale = Task::batch([scale, window::run(id, platform::set_taskbar_icon).discard()]);
+                return scale;
             }
             Message::Scale(id, scale) => {
                 self.icons = icons::Icons::new(scale);
@@ -586,9 +708,27 @@ impl App {
                 };
                 c
             }
-            Message::PointerPressed => {
+            Message::PointerPressed(button) => {
                 self.tab_navigation = false;
                 self.focus = None;
+                if let Some(key) = button.and_then(Shortcut::from_mouse) {
+                    if self.picking_input {
+                        self.pick_input(key);
+                    } else if let Some(editor) = &mut self.editor
+                        && editor.capture == Some(Binding::Clicker)
+                        && matches!(key.vk, 4..=6)
+                    {
+                        let result = self.prefs.assign(Binding::Clicker, key);
+                        self.error = result.is_err();
+                        self.notice = match result {
+                            Ok(()) => {
+                                editor.capture = None;
+                                String::new()
+                            }
+                            Err(e) => e.to_string(),
+                        };
+                    }
+                }
                 return Task::none();
             }
             Message::Press(c) => {
@@ -620,7 +760,7 @@ impl App {
                     self.prefs.dark = dark;
                     editor.capture = None;
                 }
-                Source | AutoTrim | Sounds | RecordDelay | PlayDelay | Updates => {
+                Source | AutoTrim | Sounds | RecordDelay | Updates => {
                     editor.capture = None;
                     self.focus = Some(action);
                     match action {
@@ -628,7 +768,6 @@ impl App {
                         AutoTrim => self.prefs.auto_trim ^= true,
                         Sounds => self.prefs.sounds ^= true,
                         RecordDelay => self.prefs.record_delay ^= true,
-                        PlayDelay => self.prefs.play_delay ^= true,
                         _ if self.prefs.check_updates => self.prefs.check_updates = false,
                         _ => {
                             editor.consent = true;
@@ -695,6 +834,7 @@ impl App {
                 self.confirm.take().unwrap()
             }
             Close if self.dirty || self.pads.dirty => {
+                self.picking_input = false;
                 self.confirm = Some(action);
                 self.focus = Some(Cancel);
                 return Task::none();
@@ -710,6 +850,44 @@ impl App {
         self.error = false;
         match action {
             Release => return self.sync_updates(),
+            Clicker => {
+                self.release_keys();
+                self.clicker_open ^= true;
+                self.focus = None;
+            }
+            PickInput => {
+                self.picking_input = true;
+                self.focus = None;
+            }
+            ClickMode => {
+                self.prefs.clicker.double ^= true;
+                self.save_clicker();
+            }
+            ClickDelay => {
+                self.prefs.clicker.delay = match self.prefs.clicker.delay {
+                    0 => 1,
+                    1 => 3,
+                    3 => 5,
+                    _ => 0,
+                };
+                self.save_clicker();
+            }
+            LessClicks | MoreClicks => {
+                let index = clicker::LIMITS.iter().position(|&n| n == self.prefs.clicker.limit).unwrap();
+                let next = if action == LessClicks { index - 1 } else { index + 1 };
+                self.prefs.clicker.limit = clicker::LIMITS[next];
+                self.save_clicker();
+            }
+            Click => {
+                self.release_keys();
+                self.clicker_open = true;
+                self.session = Some(Session::start(
+                    Job::Click(self.prefs.clicker),
+                    self.prefs.key(Binding::Stop),
+                    false,
+                ));
+                self.focus = None;
+            }
             Settings => {
                 self.editor = Some(Editor::new(self.prefs));
                 self.focus = None;
@@ -727,7 +905,6 @@ impl App {
                         tape: self.tape.clone(),
                         speed: SPEEDS[self.speed],
                         repeats: REPEATS[self.repeats],
-                        delay: self.prefs.play_delay,
                         midi: false,
                         output: self.playback_output.clone(),
                     }
@@ -825,6 +1002,8 @@ impl App {
         self.pads.reset();
         self.focus = None;
         self.notice = match session.worker.join() {
+            Ok(Ok(Outcome::Clicked(1))) => "1 repeat completed.".into(),
+            Ok(Ok(Outcome::Clicked(count))) => format!("{count} repeats completed."),
             Ok(Ok(Outcome::Recorded(tape, limited))) if !tape.events.is_empty() => {
                 self.tape = Arc::new(tape);
                 self.prepare_playback();
@@ -875,11 +1054,12 @@ impl App {
                 Midi => {
                     pads.visible = true;
                     pads.output = None;
-                    if !pads.connected() {
-                        pads.scan()?;
+                    // A scan still running from an earlier open is reused.
+                    if !pads.connected() && !pads.scanning {
+                        return Ok(Task::perform(pads.scan(), Message::MidiScanned));
                     }
                 }
-                Scan => pads.scan()?,
+                Scan => return Ok(Task::perform(pads.scan(), Message::MidiScanned)),
                 NextPort => pads.port = (pads.port + 1) % pads.ports.len(),
                 Connect if pads.connected() => pads.disconnect(),
                 Connect => return Ok(Task::run(pads.connect()?, Message::MidiHit)),
@@ -924,7 +1104,8 @@ impl App {
     }
 
     fn pad_hit(&mut self, hit: midi::Hit) {
-        if self.editor.is_some()
+        if self.clicker_open
+            || self.editor.is_some()
             || self.session.is_some()
             || self.confirm.is_some()
             || !self.pads.accepts(&hit)
@@ -964,7 +1145,6 @@ impl App {
                 tape,
                 speed: SPEEDS[self.speed],
                 repeats: 1,
-                delay: false,
                 midi: true,
                 output: Some(output),
             },
@@ -1029,7 +1209,7 @@ mod tests {
             assert_eq!(app.prefs.source, source);
         }
         press(&mut app, AutoTrim);
-        assert!(app.prefs.auto_trim);
+        assert!(!app.prefs.auto_trim);
         assert!(!app.prefs.sounds);
         press(&mut app, Sounds);
         assert!(app.prefs.sounds);
@@ -1051,13 +1231,14 @@ mod tests {
         assert!(!editor.moving());
         assert_eq!(editor.switch_position(Sounds), 0.0);
         assert_eq!(editor.switch_position(RecordDelay), 0.0);
-        for control in [RecordDelay, PlayDelay, AutoTrim, Sounds, Updates] {
+        for control in [RecordDelay, AutoTrim, Sounds, Updates] {
             let _ = app.handle(Message::Press(control));
         }
         let later = time::Instant::now() + Duration::from_secs(1);
         let _ = app.handle(Message::Frame(later));
         let editor = app.editor.as_ref().unwrap();
-        for control in [RecordDelay, PlayDelay, AutoTrim, Sounds] {
+        assert_eq!(editor.switch_position(AutoTrim), 0.0);
+        for control in [RecordDelay, Sounds] {
             assert_eq!(editor.switch_position(control), 1.0);
         }
         assert_eq!(editor.switch_position(Updates), 0.0);
@@ -1070,7 +1251,7 @@ mod tests {
     }
 
     #[test]
-    fn delays_and_update_consent_are_separate_unsaved_changes() {
+    fn record_delay_and_update_consent_are_separate_unsaved_changes() {
         use Control::*;
         let mut app = App::new();
         assert!(app.enabled(Record));
@@ -1079,10 +1260,8 @@ mod tests {
         };
         press(&mut app, Settings);
         assert!(!app.enabled(Record));
-        press(&mut app, PlayDelay);
-        assert!(app.prefs.play_delay && !app.prefs.record_delay);
         press(&mut app, RecordDelay);
-        assert!(app.prefs.play_delay && app.prefs.record_delay);
+        assert!(app.prefs.record_delay);
         assert!(app.prefs.check_updates);
         press(&mut app, Updates);
         assert!(!app.prefs.check_updates);

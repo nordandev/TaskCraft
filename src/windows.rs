@@ -29,6 +29,27 @@ pub struct GlobalKey {
     worker: Option<std::thread::JoinHandle<()>>,
 }
 
+thread_local! {
+    static MOUSE_TRIGGER: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+unsafe extern "system" fn trigger_mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 && matches!(w as u32, WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
+        // The hook runs on the thread that owns this shortcut.
+        let event = unsafe { &*(l as *const MSLLHOOKSTRUCT) };
+        let button = match (w as u32, event.mouseData >> 16) {
+            (WM_MBUTTONDOWN, _) => 2,
+            (WM_XBUTTONDOWN, 1) => 4,
+            (WM_XBUTTONDOWN, 2) => 5,
+            _ => 0,
+        };
+        if event.flags & LLMHF_INJECTED == 0 && MOUSE_TRIGGER.get() == button {
+            unsafe { PostThreadMessageW(GetCurrentThreadId(), WM_APP + 1, 0, 0) };
+        }
+    }
+    unsafe { CallNextHookEx(null_mut(), code, w, l) }
+}
+
 impl GlobalKey {
     pub fn register(
         pressed: iced::futures::channel::oneshot::Sender<()>,
@@ -40,7 +61,19 @@ impl GlobalKey {
             unsafe {
                 let mut msg = MSG::default();
                 PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE);
-                if RegisterHotKey(
+                let hook = if let Some(button) = shortcut.mouse_button() {
+                    MOUSE_TRIGGER.set(button);
+                    let hook = SetWindowsHookExW(
+                        WH_MOUSE_LL,
+                        Some(trigger_mouse),
+                        GetModuleHandleW(null_mut()),
+                        0,
+                    );
+                    if hook.is_null() {
+                        return;
+                    }
+                    Some(hook)
+                } else if RegisterHotKey(
                     null_mut(),
                     1,
                     MOD_NOREPEAT | u32::from(shortcut.mods),
@@ -48,19 +81,25 @@ impl GlobalKey {
                 ) == 0
                 {
                     return;
-                }
+                } else {
+                    None
+                };
                 if ready.send(GetCurrentThreadId()).is_ok() {
                     while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
                         if msg.message == WM_APP {
                             break;
                         }
-                        if msg.message == WM_HOTKEY && msg.wParam == 1 {
+                        if (msg.message == WM_HOTKEY && msg.wParam == 1) || msg.message == WM_APP + 1 {
                             let _ = pressed.send(());
                             break;
                         }
                     }
                 }
-                UnregisterHotKey(null_mut(), 1);
+                if let Some(hook) = hook {
+                    UnhookWindowsHookEx(hook);
+                } else {
+                    UnregisterHotKey(null_mut(), 1);
+                }
             }
         })?;
         let id = registration.recv()?;
@@ -90,6 +129,27 @@ static QUEUE: Mutex<Vec<Action>> = Mutex::new(Vec::new());
 
 pub fn init_ui_thread() {
     UI_THREAD.get_or_init(|| unsafe { GetCurrentThreadId() });
+}
+
+pub fn set_taskbar_icon(window: &dyn iced::window::Window) {
+    use iced::window::raw_window_handle::RawWindowHandle;
+    let Ok(handle) = window.window_handle() else { return };
+    let RawWindowHandle::Win32(win) = handle.as_raw() else { return };
+    // Winit sets ICON_SMALL for the title bar. Give the shell a separate
+    // large icon from resource 1 in the executable. Windows owns LR_SHARED.
+    unsafe {
+        let icon = LoadImageW(
+            GetModuleHandleW(null_mut()),
+            std::ptr::without_provenance::<u16>(1),
+            IMAGE_ICON,
+            64,
+            64,
+            LR_SHARED,
+        );
+        if !icon.is_null() {
+            SendMessageW(win.hwnd.get() as _, WM_SETICON, ICON_BIG as _, icon as _);
+        }
+    }
 }
 
 fn queue() -> std::sync::MutexGuard<'static, Vec<Action>> {

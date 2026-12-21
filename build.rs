@@ -58,7 +58,7 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let tree =
         usvg::Tree::from_data(include_bytes!("assets/Bielik.svg"), &Default::default()).unwrap();
-    for name in ["sun", "moon", "open", "save", "clear", "midi", "settings"] {
+    for name in ["sun", "moon", "open", "save", "clear", "clicker", "back", "midi", "settings"] {
         let path = format!("assets/{name}.svg");
         println!("cargo:rerun-if-changed={path}");
         let svg = usvg::Tree::from_data(&fs::read(path).unwrap(), &Default::default()).unwrap();

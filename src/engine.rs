@@ -26,6 +26,7 @@ pub struct Progress {
 }
 
 pub enum Job {
+    Click(crate::clicker::Options),
     Record {
         delay: bool,
         source: InputSource,
@@ -35,13 +36,13 @@ pub enum Job {
         tape: Arc<Tape>,
         speed: u32,
         repeats: u32,
-        delay: bool,
         output: Option<PadOutput>,
         midi: bool,
     },
 }
 
 pub enum Outcome {
+    Clicked(u32),
     Recorded(Tape, bool),
     Cancelled,
     Finished,
@@ -57,10 +58,7 @@ pub struct Session {
 
 impl Job {
     fn countdown(&self) -> bool {
-        match self {
-            Self::Record { delay, .. } => *delay,
-            Self::Play { delay, midi, .. } => *delay && !midi,
-        }
+        matches!(self, Self::Record { delay: true, .. })
     }
 }
 
@@ -78,7 +76,7 @@ impl Session {
                 Ok(Outcome::Recorded(..)) => sounds.play(Cue::RecordEnd),
                 Ok(Outcome::Finished) => sounds.play(Cue::PlayEnd),
                 Ok(Outcome::Cancelled) => sounds.play(Cue::Cancel),
-                Err(_) => (),
+                Ok(Outcome::Clicked(_)) | Err(_) => (),
             }
             result.map_err(|e| e.to_string())
         });
@@ -95,7 +93,7 @@ impl Session {
 fn run(job: Job, state: &Progress, shortcut: Shortcut, sounds: &Sounds) -> Result<Outcome> {
     let (output, instant) = match &job {
         Job::Play { output, midi, .. } => (output.as_ref(), *midi),
-        Job::Record { .. } => (None, false),
+        Job::Record { .. } | Job::Click(_) => (None, false),
     };
     let absolute = matches!(&job, Job::Play { tape, .. } if !instant && tape.absolute_pointer());
     let mut device = Device::open(
@@ -126,6 +124,9 @@ fn run(job: Job, state: &Progress, shortcut: Shortcut, sounds: &Sounds) -> Resul
         thread::sleep(Duration::from_millis(8));
     }
     match job {
+        Job::Click(options) => {
+            crate::clicker::run(options, state, shortcut, &mut device).map(Outcome::Clicked)
+        }
         Job::Record {
             source, auto_trim, ..
         } => {
@@ -309,7 +310,7 @@ fn play_once(
 mod tests {
     use super::*;
     #[test]
-    fn independent_countdowns_never_delay_midi() {
+    fn only_recording_has_a_countdown() {
         for delay in [false, true] {
             let record = Job::Record {
                 delay,
@@ -317,17 +318,16 @@ mod tests {
                 auto_trim: true,
             };
             assert_eq!(record.countdown(), delay);
-            for midi in [false, true] {
-                let job = Job::Play {
-                    tape: Arc::new(Tape::new()),
-                    speed: 100,
-                    repeats: 1,
-                    output: None,
-                    delay,
-                    midi,
-                };
-                assert_eq!(job.countdown(), delay && !midi);
-            }
+        }
+        for midi in [false, true] {
+            let job = Job::Play {
+                tape: Arc::new(Tape::new()),
+                speed: 100,
+                repeats: 1,
+                output: None,
+                midi,
+            };
+            assert!(!job.countdown());
         }
     }
 

@@ -12,16 +12,18 @@ pub enum Binding {
     Open,
     Save,
     Back,
+    Clicker,
 }
 
 impl Binding {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Record,
         Self::Play,
         Self::Stop,
         Self::Open,
         Self::Save,
         Self::Back,
+        Self::Clicker,
     ];
 
     pub fn label(self) -> &'static str {
@@ -32,6 +34,7 @@ impl Binding {
             Self::Open => "Open",
             Self::Save => "Save",
             Self::Back => "Back",
+            Self::Clicker => "Auto clicker",
         }
     }
 
@@ -43,6 +46,7 @@ impl Binding {
             Self::Open => Control::Open,
             Self::Save => Control::Save,
             Self::Back => Control::Midi,
+            Self::Clicker => Control::Click,
         }
     }
 }
@@ -73,6 +77,29 @@ pub struct Shortcut {
 }
 
 impl Shortcut {
+    pub fn from_mouse(button: iced::mouse::Button) -> Option<Self> {
+        use iced::mouse::Button::*;
+        let vk = match button {
+            Left => 1,
+            Right => 2,
+            Middle => 4,
+            Back => 5,
+            Forward => 6,
+            Other(_) => return None,
+        };
+        Some(Self { vk, mods: 0 })
+    }
+
+    pub fn mouse_button(self) -> Option<u8> {
+        match self.vk {
+            1 => Some(1),
+            2 => Some(3),
+            4 => Some(2),
+            5 | 6 => Some(self.vk - 1),
+            _ => None,
+        }
+    }
+
     pub fn from_key(key: &Key, modifiers: Modifiers) -> Option<Self> {
         if modifiers.logo() {
             return None;
@@ -91,6 +118,9 @@ impl Shortcut {
         Some(Self { vk, mods })
     }
     fn check(self, binding: Binding) -> Result<()> {
+        if binding == Binding::Clicker && self.mods == 0 && matches!(self.vk, 4..=6) {
+            return Ok(());
+        }
         let function = (112..=123).contains(&self.vk);
         if self.mods > 7 || self.mods.count_ones() > 2 {
             return Err("Use up to two modifiers.".into());
@@ -103,7 +133,7 @@ impl Shortcut {
         }
         if !function
             && self.mods & (CTRL | ALT) == 0
-            && matches!(binding, Binding::Record | Binding::Play | Binding::Stop)
+            && matches!(binding, Binding::Record | Binding::Play | Binding::Stop | Binding::Clicker)
         {
             return Err("Use a function key or add Ctrl or Alt.".into());
         }
@@ -112,7 +142,7 @@ impl Shortcut {
         }
         if cfg!(windows)
             && self.vk == 123
-            && matches!(binding, Binding::Record | Binding::Play | Binding::Stop)
+            && matches!(binding, Binding::Record | Binding::Play | Binding::Stop | Binding::Clicker)
         {
             return Err("Windows reserves F12 for debugging.".into());
         }
@@ -128,7 +158,18 @@ impl fmt::Display for Shortcut {
             }
         }
         match self.vk {
+            1 => f.write_str("Left click"),
+            2 => f.write_str("Right click"),
+            4 => f.write_str("Middle click"),
+            5 => f.write_str("Mouse 4"),
+            6 => f.write_str("Mouse 5"),
+            13 => f.write_str("Enter"),
             27 => f.write_str("Esc"),
+            32 => f.write_str("Space"),
+            37 => f.write_str("Left"),
+            38 => f.write_str("Up"),
+            39 => f.write_str("Right"),
+            40 => f.write_str("Down"),
             112..=123 => write!(f, "F{}", self.vk - 111),
             key => write!(f, "{}", char::from(key)),
         }
@@ -174,16 +215,19 @@ pub struct Preferences {
     pub dark: bool,
     #[serde(default)]
     pub source: InputSource,
-    #[serde(default)]
+    #[serde(default = "enabled_by_default")]
     pub auto_trim: bool,
     #[serde(default)]
     pub sounds: bool,
     #[serde(default)]
     pub record_delay: bool,
-    #[serde(default)]
-    pub play_delay: bool,
+    // Older settings files include this field.
+    #[serde(default, skip_serializing)]
+    play_delay: bool,
     #[serde(default = "enabled_by_default")]
     pub check_updates: bool,
+    #[serde(default)]
+    pub clicker: crate::clicker::Options,
     keys: [Shortcut; 6],
 }
 
@@ -196,7 +240,8 @@ impl Default for Preferences {
         Self {
             dark: true,
             source: InputSource::Both,
-            auto_trim: false,
+            auto_trim: true,
+            clicker: Default::default(),
             sounds: false,
             record_delay: false,
             play_delay: false,
@@ -216,7 +261,10 @@ impl Default for Preferences {
 
 impl Preferences {
     pub fn key(self, binding: Binding) -> Shortcut {
-        self.keys[binding as usize]
+        match binding {
+            Binding::Clicker => self.clicker.trigger,
+            _ => self.keys[binding as usize],
+        }
     }
     pub fn find(self, key: Shortcut) -> Option<Binding> {
         Binding::ALL.into_iter().find(|&b| self.key(b) == key)
@@ -228,7 +276,14 @@ impl Preferences {
         {
             return Err(format!("{key} is assigned to {}.", other.label()).into());
         }
-        self.keys[binding as usize] = key;
+        if matches!(binding, Binding::Stop | Binding::Clicker) && key.vk == self.clicker.target.vk {
+            return Err("Choose a different key from the repeated input.".into());
+        }
+        if binding == Binding::Clicker {
+            self.clicker.trigger = key;
+        } else {
+            self.keys[binding as usize] = key;
+        }
         Ok(())
     }
     pub fn load() -> Result<Self> {
@@ -241,14 +296,34 @@ impl Preferences {
         Ok(prefs)
     }
     fn validate(&mut self) -> Result<()> {
-        // A plain letter used to be a valid local Record key. Never grab it globally.
-        if self.key(Binding::Record).check(Binding::Record).is_err() {
-            self.keys[Binding::Record as usize] = (119..=123)
+        self.play_delay = false;
+        let defaults = Self::default();
+        let fixed = [Binding::Open, Binding::Save, Binding::Back];
+        for binding in fixed {
+            self.keys[binding as usize] = defaults.key(binding);
+        }
+        // Older versions allowed plain Record keys and reassignment of Ctrl+O and Ctrl+S.
+        for binding in [Binding::Record, Binding::Play, Binding::Stop] {
+            let key = self.key(binding);
+            if key.check(binding).is_ok() && !fixed.iter().any(|&b| self.key(b) == key) {
+                continue;
+            }
+            self.keys[binding as usize] = (119..=123)
                 .chain(112..119)
                 .map(|vk| Shortcut { vk, mods: 0 })
-                .find(|&k| k.check(Binding::Record).is_ok() && self.find(k).is_none())
-                .ok_or("No available Record shortcut.")?;
+                .find(|&k| k.check(binding).is_ok() && self.find(k).is_none())
+                .ok_or("No available shortcut.")?;
         }
+        // Existing shortcuts take precedence over the new clicker shortcut.
+        if self.keys.contains(&self.clicker.trigger)
+            || self.clicker.trigger.check(Binding::Clicker).is_err()
+        {
+            self.clicker.trigger = (112..=122)
+                .map(|vk| Shortcut { vk, mods: 0 })
+                .find(|k| !self.keys.contains(k) && k.vk != self.clicker.target.vk)
+                .ok_or("No available clicker shortcut.")?;
+        }
+        self.clicker.validate(self.key(Binding::Stop))?;
         for binding in Binding::ALL {
             self.assign(binding, self.key(binding))?;
         }
@@ -294,15 +369,14 @@ pub struct Editor {
     pub capture: Option<Binding>,
     pub consent: bool,
     pub theme: crate::theme_slider::Slider,
-    switches: [(Control, bool, crate::theme_slider::Slider); 5],
+    switches: [(Control, bool, crate::theme_slider::Slider); 4],
 }
 
 impl Preferences {
-    fn switches(&self) -> [(Control, bool); 5] {
+    fn switches(&self) -> [(Control, bool); 4] {
         [
             (Control::AutoTrim, self.auto_trim),
             (Control::RecordDelay, self.record_delay),
-            (Control::PlayDelay, self.play_delay),
             (Control::Updates, self.check_updates),
             (Control::Sounds, self.sounds),
         ]
@@ -400,6 +474,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn migration_keeps_explicit_trim_and_existing_f6_binding() {
+        let mut saved = serde_json::to_value(Preferences::default()).unwrap();
+        saved.as_object_mut().unwrap().remove("clicker");
+        saved["auto_trim"] = false.into();
+        saved["play_delay"] = true.into();
+        saved["keys"][0]["vk"] = 117.into();
+        saved["keys"][3]["vk"] = 65.into();
+        let mut prefs: Preferences = serde_json::from_value(saved).unwrap();
+        prefs.validate().unwrap();
+        assert!(!prefs.auto_trim && !prefs.play_delay);
+        assert_eq!(prefs.key(Binding::Record).vk, 117);
+        assert_ne!(prefs.clicker.trigger, prefs.key(Binding::Record));
+        assert_eq!(prefs.key(Binding::Open), Preferences::default().key(Binding::Open));
+        assert!(serde_json::to_value(prefs).unwrap().get("play_delay").is_none());
+    }
+
+    #[test]
+    fn clicker_shortcuts_cannot_replay_themselves_or_take_stop() {
+        use iced::mouse::Button;
+        let mut prefs = Preferences::default();
+        let stop = prefs.key(Binding::Stop);
+        assert!(prefs.assign(Binding::Clicker, stop).is_err());
+        for button in [Button::Left, Button::Right] {
+            let key = Shortcut::from_mouse(button).unwrap();
+            assert!(prefs.assign(Binding::Clicker, key).is_err());
+        }
+        for button in [Button::Middle, Button::Back, Button::Forward] {
+            let key = Shortcut::from_mouse(button).unwrap();
+            prefs.assign(Binding::Clicker, key).unwrap();
+            assert_eq!(prefs.find(key), Some(Binding::Clicker));
+            prefs.clicker.target = key;
+            assert!(prefs.clicker.validate(stop).is_err());
+            prefs.clicker.target = stop;
+            assert!(prefs.clicker.validate(stop).is_err());
+        }
+    }
+
+    #[test]
     fn old_preferences_keep_the_theme_and_safe_shortcuts() {
         let mut prefs: Preferences = serde_json::from_str(
             r#"{
@@ -410,7 +522,7 @@ mod tests {
         .unwrap();
         prefs.validate().unwrap();
         assert_eq!(prefs.source, InputSource::Both);
-        assert!(!prefs.auto_trim);
+        assert!(prefs.auto_trim);
         assert!(!prefs.sounds);
         assert!(!prefs.dark && !prefs.record_delay && !prefs.play_delay && prefs.check_updates);
         assert_eq!(prefs.key(Binding::Play).vk, 119);
@@ -425,9 +537,9 @@ mod tests {
             mods: CTRL,
         };
         prefs.assign(Binding::Record, custom).unwrap();
-        prefs.play_delay = true;
+        prefs.record_delay = true;
         prefs.source = InputSource::Mouse;
-        prefs.auto_trim = true;
+        prefs.auto_trim = false;
         prefs.sounds = true;
         prefs.check_updates = false;
         let saved = serde_json::to_string(&prefs).unwrap();

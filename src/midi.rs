@@ -4,10 +4,10 @@ use crate::{
     platform::PadOutput,
     tape::{self, Tape},
 };
-use iced::futures::channel::mpsc;
+use iced::futures::channel::{mpsc, oneshot};
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiInputPort};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, path::Path, sync::Arc, time::Instant};
+use std::{collections::HashSet, future::Future, path::Path, sync::Arc, thread, time::Instant};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Pad {
@@ -57,6 +57,34 @@ pub struct Hit {
     when: Instant,
 }
 
+/// Result of a MIDI input scan that ran off the UI thread.
+#[derive(Clone)]
+pub struct Scan {
+    id: u64,
+    result: std::result::Result<Vec<(String, MidiInputPort)>, String>,
+}
+
+impl std::fmt::Debug for Scan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let ports = self.result.as_ref().map(Vec::len);
+        f.debug_struct("Scan")
+            .field("id", &self.id)
+            .field("ports", &ports)
+            .finish()
+    }
+}
+
+const SCAN_FAILED: &str = "Cannot read MIDI inputs. Choose Refresh to retry.";
+
+fn list_inputs() -> std::result::Result<Vec<(String, MidiInputPort)>, String> {
+    let input = MidiInput::new("TaskCraft").map_err(|_| SCAN_FAILED.to_string())?;
+    Ok(input
+        .ports()
+        .into_iter()
+        .filter_map(|port| Some((input.port_name(&port).ok()?, port)))
+        .collect())
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
@@ -72,6 +100,8 @@ pub struct Pads {
     pub selected: usize,
     pub ports: Vec<(String, MidiInputPort)>,
     pub port: usize,
+    pub scanning: bool,
+    scan_id: u64,
     pub bindings: Vec<Binding>,
     pub dirty: bool,
     pub removed: Option<Binding>,
@@ -87,16 +117,37 @@ impl Pads {
         self.connection.is_some()
     }
 
-    pub fn scan(&mut self) -> Result<()> {
+    /// Lists MIDI inputs on a worker thread. Some drivers take seconds to
+    /// answer, so the window never waits for them. Only the latest scan counts.
+    pub fn scan(&mut self) -> impl Future<Output = Scan> + Send + use<> {
         self.disconnect();
         self.ports.clear();
         self.port = 0;
-        let input = MidiInput::new("TaskCraft")?;
-        for port in input.ports() {
-            if let Ok(name) = input.port_name(&port) {
-                self.ports.push((name, port));
-            }
+        self.scanning = true;
+        self.scan_id = self.scan_id.wrapping_add(1);
+        let id = self.scan_id;
+        let (tx, rx) = oneshot::channel();
+        // If the thread cannot start or panics, the sender is dropped and the
+        // scan reports an error.
+        let _ = thread::Builder::new()
+            .name("midi-scan".into())
+            .spawn(move || {
+                let _ = tx.send(list_inputs());
+            });
+        async move {
+            let result = rx.await.unwrap_or_else(|_| Err(SCAN_FAILED.to_string()));
+            Scan { id, result }
         }
+    }
+
+    /// Applies a finished scan and ignores results that a newer scan replaced.
+    pub fn scanned(&mut self, scan: Scan) -> Result<()> {
+        if !self.scanning || scan.id != self.scan_id {
+            return Ok(());
+        }
+        self.scanning = false;
+        self.ports = scan.result?;
+        self.port = 0;
         Ok(())
     }
 

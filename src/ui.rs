@@ -12,6 +12,7 @@ const BOLD: Font = Font {
     ..MONO
 };
 const BLUE: Color = color!(0x2453A6);
+const DARK_ACCENT: Color = color!(0x3475DA);
 
 #[derive(Clone, Copy)]
 struct Palette {
@@ -83,7 +84,7 @@ impl App {
     ) -> Element<'a, Message> {
         let colors = self.palette();
         let enabled = self.enabled(c);
-        let primary = matches!(c, Control::Record | Control::Stop);
+        let primary = matches!(c, Control::Record | Control::Stop | Control::Click);
         if hint.len() > 7 {
             let item = column![
                 text(label).font(BOLD).size(13),
@@ -152,7 +153,7 @@ impl App {
     ) -> Element<'a, Message> {
         let colors = self.palette();
         let focused = self.tab_navigation && self.focus == Some(c);
-        let primary = matches!(c, Control::Apply | Control::Allow | Control::Release)
+        let primary = matches!(c, Control::Apply | Control::Allow | Control::Release | Control::Click)
             || matches!(c, Control::Bind(b) if self.editor.as_ref().and_then(|e| e.capture) == Some(b))
             || (c == Control::Midi && self.pads.output.is_some())
             || matches!(c, Control::Stop | Control::Discard | Control::Assign)
@@ -232,6 +233,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if let Some(editor) = &app.editor {
         return settings_panel(app, editor, toolbar);
     }
+    if app.clicker_open && app.confirm.is_none() {
+        return clicker_panel(app, toolbar);
+    }
     let record = app.prefs.key(Binding::Record).to_string();
     let play = app.prefs.key(Binding::Play).to_string();
     let stop = app.prefs.key(Binding::Stop).to_string();
@@ -240,13 +244,13 @@ pub fn view(app: &App) -> Element<'_, Message> {
         text("TaskCraft").font(BOLD).size(19),
         match app.updates {
             updates::Status::InstallFailed if app.prefs.check_updates => {
-                app.control(Release, "Retry", "", 80)
+                app.control(Release, "Retry", "", 60)
             }
             updates::Status::Downloading => text("Updating").size(12).color(colors.focus).into(),
             updates::Status::Available(_) | updates::Status::Ready(_) => {
                 text("Pending").size(12).color(colors.dim).into()
             }
-            _ => text(env!("CARGO_PKG_VERSION")).size(12).color(colors.dim).into(),
+            _ => Space::new().into(),
         },
         Space::new().width(Fill),
         app.icon_button(
@@ -268,20 +272,16 @@ pub fn view(app: &App) -> Element<'_, Message> {
             }
         ),
         (!app.pads.visible).then(|| app.icon_button(Clear, &toolbar.clear, "Clear current macro")),
-        app.icon_button(
-            Midi,
-            &toolbar.midi,
-            if app.pads.visible {
-                "Back to recorder"
-            } else if app.pads.output.is_some() {
-                "Manage MIDI pads"
-            } else {
-                "MIDI pads"
-            }
-        ),
+        (!app.pads.visible).then(|| app.icon_button(Clicker, &toolbar.clicker, "Auto clicker")),
+        if app.pads.visible {
+            app.icon_button(Midi, &toolbar.back, "Back to recorder (Esc)")
+        } else {
+            let label = if app.pads.output.is_some() { "Manage MIDI pads" } else { "MIDI pads" };
+            app.icon_button(Midi, &toolbar.midi, label)
+        },
         app.icon_button(Settings, &toolbar.settings, "Settings"),
     ]
-    .spacing(8)
+    .spacing(6)
     .align_y(Center);
 
     let pad = app.playing_pad.and_then(|i| app.pads.bindings.get(i));
@@ -289,7 +289,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let mut label = short(&app.name, 24);
     let mut ms = tape.duration_ms;
     let mut count = tape.events.len();
-    let busy = [Binding::Record, Binding::Play]
+    let busy = [Binding::Record, Binding::Play, Binding::Clicker]
         .into_iter()
         .filter(|&b| matches!(app.keys[b as usize], Some(Err(()))))
         .map(|b| app.prefs.key(b).to_string())
@@ -311,13 +311,8 @@ pub fn view(app: &App) -> Element<'_, Message> {
         }
         if !p.ready.load(Relaxed) && s.countdown {
             let time = 3u64.saturating_sub(s.started.elapsed().as_secs()).max(1);
-            let mode = if s.recording { "Recording" } else { "Playback" };
-            label = format!("{mode} in {time}…");
+            label = format!("Recording in {time}…");
             hint = format!("Switch to the target window. Press {stop} to cancel.");
-            #[cfg(target_os = "linux")]
-            if !s.recording && crate::platform::is_wayland() && !tape.absolute_pointer() {
-                hint = format!("Move the pointer to the start. {stop} cancels.");
-            }
         } else if s.recording {
             label = "Recording".into();
             hint = format!("Press {stop} to stop. Avoid typing passwords.");
@@ -473,6 +468,127 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .into()
 }
 
+fn clicker_panel<'a>(app: &'a App, toolbar: &icons::Toolbar) -> Element<'a, Message> {
+    use Control::*;
+    use iced::widget::slider;
+    let c = app.palette();
+    let options = app.prefs.clicker;
+    let stop = app.prefs.key(Binding::Stop).to_string();
+    let trigger = options.trigger.to_string();
+    let header = row![
+        image(&toolbar.clicker).width(20).height(20),
+        text("Auto clicker").font(BOLD).size(19),
+        Space::new().width(Fill),
+        app.icon_button(Clicker, &toolbar.back, "Back to recorder (Esc)"),
+        app.icon_button(Settings, &toolbar.settings, "Change shortcuts"),
+    ]
+    .align_y(Center)
+    .spacing(8);
+    let panel = |content: Element<'a, Message>| {
+        container(content).width(Fill).height(Fill).padding(16).style(move |_| container::Style {
+            background: Some(c.base.into()),
+            text_color: Some(c.ink),
+            ..Default::default()
+        }).into()
+    };
+    if app.picking_input {
+        return panel(column![
+            Space::new().height(Fill),
+            image(&toolbar.clicker).width(24).height(24),
+            text("Press a key or click a mouse button").size(17).font(BOLD),
+            text(if app.error { &app.notice } else { "Press Esc to cancel." })
+                .size(13).color(if app.error { c.error } else { c.dim }),
+            Space::new().height(Fill),
+        ].spacing(12).align_x(Center).width(Fill).into());
+    }
+    let rate = format!("{}/s", options.rate);
+    let limit = if options.limit == 0 { "Loop".into() } else { options.limit.to_string() };
+    let target = options.target.to_string();
+    let mode = if options.double { "Double" } else { "Single" };
+    let busy = matches!(app.keys[Binding::Clicker as usize], Some(Err(())));
+    let frame = move |_: &iced::Theme| container::Style {
+        background: Some(c.panel.into()),
+        border: Border { color: c.edge, width: 1., radius: 10.into() },
+        ..Default::default()
+    };
+    if let Some(session) = &app.session {
+        let count = session.progress.count.load(Relaxed);
+        let status = if session.progress.stop.load(Relaxed) {
+            "Stopping…".into()
+        } else if !session.progress.ready.load(Relaxed) {
+            let seconds = u64::from(options.delay).saturating_sub(session.started.elapsed().as_secs());
+            if seconds == 0 { "Starting…".into() } else { format!("Starting in {seconds} s") }
+        } else {
+            format!("Running at {rate}")
+        };
+        let count = if options.limit == 0 { count.to_string() } else { format!("{count} / {limit}") };
+        return panel(column![
+            header,
+            container(column![
+                text(format!("{target}  /  {mode}")).size(15).font(BOLD),
+                text(count).size(28).font(BOLD),
+                text(status).size(13).color(c.dim),
+            ].spacing(6).align_x(Center)).center_x(Fill).center_y(Fill).style(frame),
+            text(if busy {
+                format!("Press {stop} to stop.")
+            } else {
+                format!("Press {trigger} or {stop} to stop.")
+            }).size(13).color(c.dim),
+            app.control(Stop, "Stop", &stop, 138),
+        ].spacing(12).into());
+    }
+    let focused = app.tab_navigation && app.focus == Some(ClickRate);
+    let accent = if app.prefs.dark { DARK_ACCENT } else { BLUE };
+    let speed = slider(1..=clicker::MAX_RATE, options.rate, Message::Rate)
+        .height(26)
+        .on_release(Message::SaveRate)
+        .style(move |theme, status| {
+            let mut style = slider::default(theme, status).with_circular_handle(8.);
+            style.rail.backgrounds = (accent.into(), c.tick.into());
+            style.rail.width = 5.;
+            style.rail.border = Border::default().rounded(3);
+            style.handle.background = accent.into();
+            style.handle.border_color = if focused { c.ink } else { c.event };
+            style.handle.border_width = if focused || status != slider::Status::Active { 2. } else { 0. };
+            style
+        });
+    let controls = column![
+        row![
+            text("Input").size(13),
+            Space::new().width(Fill),
+            app.action_button(PickInput, text(target).font(BOLD).size(13).into(), 152, false),
+            app.action_button(ClickMode, text(mode).font(BOLD).size(13).into(), 100, false),
+        ].spacing(8).align_y(Center),
+        row![
+            text("Speed").size(13),
+            speed,
+            text(rate).size(13).font(BOLD).width(56).align_x(iced::Alignment::End),
+        ].spacing(12).align_y(Center),
+    ].spacing(8);
+    let delay = if options.delay == 0 { "Off".into() } else { format!("{} s", options.delay) };
+    let hint = if app.error {
+        short(&app.notice, 100)
+    } else if busy {
+        format!("{trigger} is in use. Change it in Settings.")
+    } else {
+        app.notice.clone()
+    };
+    panel(column![
+        header,
+        container(controls).width(Fill).padding([10, 12]).style(frame),
+        row![
+            app.stepper("Repeat", limit, LessClicks, MoreClicks),
+            row![
+                text("Start delay").size(13).color(c.dim),
+                Space::new().width(Fill),
+                app.action_button(ClickDelay, text(delay).font(BOLD).size(13).into(), 84, false),
+            ].width(Fill).align_y(Center),
+        ].spacing(24),
+        container(text(hint).size(12).color(if busy || app.error { c.error } else { c.dim })).center_y(Fill),
+        app.control(Click, "Start", &trigger, Fill),
+    ].spacing(10).into())
+}
+
 fn theme_slider<'a>(app: &App, editor: &Editor, toolbar: &icons::Toolbar) -> Element<'a, Message> {
     use crate::theme_slider::WIDTH;
     use iced::widget::{slider, stack};
@@ -539,6 +655,9 @@ fn theme_slider<'a>(app: &App, editor: &Editor, toolbar: &icons::Toolbar) -> Ele
     .into()
 }
 
+// Extend switch hit areas into the gutters without moving the labels or tracks.
+const SWITCH_INSET: u16 = 6;
+
 fn switch(
     app: &App,
     editor: &Editor,
@@ -550,7 +669,7 @@ fn switch(
     let focused = app.tab_navigation && app.focus == Some(action);
     let t = editor.switch_position(action);
     let off = if app.prefs.dark { color!(0x707784) } else { color!(0x778292) };
-    let on = if app.prefs.dark { color!(0x3475DA) } else { BLUE };
+    let on = if app.prefs.dark { DARK_ACCENT } else { BLUE };
     let fill = Color::from_rgb(
         off.r + (on.r - off.r) * t,
         off.g + (on.g - off.g) * t,
@@ -580,7 +699,7 @@ fn switch(
     )
     .width(Fill)
     .height(26)
-    .padding(0)
+    .padding([0, SWITCH_INSET])
     .style(move |_, status| button::Style {
         text_color: c.ink,
         background: match status {
@@ -636,20 +755,19 @@ fn settings_panel<'a>(
         } else {
             app.prefs.key(binding).to_string()
         };
-        row![
+        column![
             text(binding.label()).size(13),
-            Space::new().width(Fill),
             app.action_button(
                 Bind(binding),
                 text(value).size(12).font(BOLD).into(),
-                116,
+                Fill,
                 false
             ),
         ]
         .width(Fill)
-        .align_y(Center)
+        .spacing(5)
+        .align_x(Center)
     };
-    let pair = |left, right| row![field(left), field(right)].spacing(16);
     let status = match &app.updates {
         _ if !app.prefs.check_updates => "",
         updates::Status::Off => "",
@@ -666,6 +784,8 @@ fn settings_panel<'a>(
     };
     let heading: Element<'_, Message> = if app.error {
         text(short(&app.notice, 54)).size(12).color(c.error).into()
+    } else if editor.capture == Some(Binding::Clicker) {
+        text("Press a shortcut, middle button or side button.").size(13).into()
     } else {
         row![
             image(&toolbar.settings).width(18).height(18),
@@ -675,37 +795,49 @@ fn settings_panel<'a>(
         .align_y(Center)
         .into()
     };
+    let inset = [0, SWITCH_INSET];
+    let option_gap = u32::from(16 - 2 * SWITCH_INSET);
     let body = column![
-        row![container(heading).width(Fill), theme_slider(app, editor, toolbar)]
-            .spacing(16)
-            .align_y(Center),
+        row![
+            container(heading).width(Fill),
+            text(env!("CARGO_PKG_VERSION")).size(12).color(c.dim),
+        ]
+        .padding(inset)
+        .align_y(Center),
         row![
             row![
                 text("Capture").size(13),
                 Space::new().width(Fill),
                 app.action_button(Source, text(source).size(13).font(BOLD).into(), 116, false),
-            ].width(Fill).align_y(Center),
+            ].width(Fill).padding(inset).align_y(Center),
+            container(theme_slider(app, editor, toolbar)).width(Fill).padding(inset),
+        ]
+        .align_y(Center)
+        .spacing(option_gap),
+        row![
+            switch(app, editor, RecordDelay, "Record delay", "3 s"),
+            switch(app, editor, Sounds, "Sounds", ""),
+        ]
+        .spacing(option_gap),
+        row![
+            switch(app, editor, Updates, "Auto-update", status),
             switch(app, editor, AutoTrim, "Auto trim", ""),
         ]
         .align_y(Center)
-        .spacing(16),
-        row![
-            switch(app, editor, RecordDelay, "Record delay", "3 s"),
-            switch(app, editor, PlayDelay, "Playback delay", "3 s"),
-        ]
-        .spacing(16),
-        row![
-            switch(app, editor, Updates, "Auto-update", status),
-            switch(app, editor, Sounds, "Sounds", ""),
-        ]
-        .spacing(16),
-        container(Space::new()).height(1).width(Fill).style(move |_| container::Style {
+        .spacing(option_gap),
+        container(container(Space::new()).height(1).width(Fill).style(move |_| container::Style {
             background: Some(c.edge.into()),
             ..Default::default()
-        }),
-        pair(Binding::Record, Binding::Open),
-        pair(Binding::Play, Binding::Save),
-        pair(Binding::Stop, Binding::Back),
+        })).padding(inset),
+        row![
+            field(Binding::Record),
+            field(Binding::Play),
+            field(Binding::Stop),
+            field(Binding::Clicker),
+        ]
+            .padding(inset)
+            .spacing(8),
+        Space::new().height(Fill),
     ];
     let body = body
         .push(
@@ -715,11 +847,12 @@ fn settings_panel<'a>(
                 app.control(Cancel, "Cancel", "", 82),
                 app.control(Apply, "Save", "", 82)
             ]
+            .padding(inset)
             .spacing(8),
         )
-        .spacing(5);
+        .spacing(10);
     container(body)
-        .padding([11, 16])
+        .padding([11, 16 - SWITCH_INSET])
         .width(Fill)
         .height(Fill)
         .style(move |_| container::Style {
@@ -734,33 +867,29 @@ fn pad_panel(app: &App) -> Element<'_, Message> {
     use Control::*;
     let p = &app.pads;
     let c = app.palette();
-    let port = p
-        .ports
-        .get(p.port)
-        .map_or("No MIDI input", |item| item.0.as_str());
+    let port = if p.scanning {
+        "Searching…"
+    } else {
+        p.ports
+            .get(p.port)
+            .map_or("No MIDI input", |item| item.0.as_str())
+    };
     let current = p.bindings.get(p.selected);
     let replace = p
         .pending
         .is_some_and(|pad| p.bindings.iter().any(|b| b.pad == pad));
-    let position = if p.bindings.is_empty() {
-        "0 pads".into()
-    } else {
-        format!("{}/{}", p.selected + 1, p.bindings.len())
-    };
     let name = current.map_or_else(
         || "No pads assigned".into(),
         |b| format!("{}   {}", b.pad, short(&b.name, 21)),
     );
     let hint = if !app.notice.is_empty() {
-        short(&app.notice, 98)
+        Some(short(&app.notice, 98))
     } else if p.learning {
-        "Press a pad on the controller.".into()
-    } else if !p.connected() {
-        "Connect a MIDI input. Refresh after plugging it in.".into()
-    } else if app.tape.events.is_empty() {
-        "Open or record a macro in the recorder to use Learn.".into()
+        Some("Press a pad.".into())
+    } else if p.connected() && app.tape.events.is_empty() {
+        Some("Open or record a macro to use Learn.".into())
     } else {
-        "Choose Done to play pads from other apps.".into()
+        None
     };
     let display = container(
         column![
@@ -769,7 +898,8 @@ fn pad_panel(app: &App) -> Element<'_, Message> {
                     .size(14)
                     .font(BOLD),
                 Space::new().width(Fill),
-                text(position).size(13).color(c.dim)
+                current.map(|_| text(format!("{}/{}", p.selected + 1, p.bindings.len()))
+                    .size(13).color(c.dim))
             ]
             .align_y(Center),
             text(name).size(13),
@@ -826,18 +956,11 @@ fn pad_panel(app: &App) -> Element<'_, Message> {
             app.control(Assign, if replace { "Replace" } else { "Assign" }, "", 80)
         ]
         .spacing(6),
-        row![
-            text(format!("Macro  {}", short(&app.name, 25)))
-                .size(13)
-                .color(c.dim),
-            Space::new().width(Fill),
-            app.control(Midi, "Done", &app.prefs.key(Binding::Back).to_string(), 136)
-        ]
-        .align_y(Center),
-        text(hint)
-            .size(12)
-            .color(if app.error { c.error } else { c.dim })
+        (!app.tape.events.is_empty()).then(|| {
+            text(format!("Macro  {}", short(&app.name, 45))).size(13).color(c.dim)
+        }),
+        hint.map(|message| text(message).size(12).color(if app.error { c.error } else { c.dim }))
     ]
-    .spacing(8)
+    .spacing(12)
     .into()
 }

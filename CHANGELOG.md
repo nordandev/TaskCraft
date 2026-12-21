@@ -1,6 +1,16 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 1.0.0 - 2026-12-21
+
+- Press F6 to repeat a mouse button or a key. Auto clicker runs at 1 to 100 repeats per second. Double sends two presses per repeat. You can set a repeat count, choose a start delay or run until you press F6 or F10.
+- You can assign Auto clicker to a keyboard shortcut, the middle mouse button or either side button.
+- Auto trim is on by default for new installations. TaskCraft keeps your saved choice.
+- Playback starts without a countdown. Record delay still gives you three seconds before recording.
+- Settings now shows the version number and puts the theme switch next to Capture. You can change Record, Play, Stop and Auto clicker. Open (Ctrl+O), Save (Ctrl+S) and Back (Esc) have fixed shortcuts.
+- The MIDI panel opens while TaskCraft scans for inputs in the background. Use the back arrow or Esc to leave MIDI or Auto clicker.
+- Windows now gets a separate 64-pixel taskbar icon. On Linux, TaskCraft uses a larger window icon on X11 and identifies its desktop launcher on Wayland.
+
 ## 0.3.0 - 2026-12-20
 
 - Click the eraser next to Save to clear the current macro. TaskCraft asks before discarding an unsaved recording. Saved files and MIDI pad assignments stay unchanged.

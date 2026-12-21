@@ -84,12 +84,26 @@ impl GlobalKey {
         shortcut: Shortcut,
     ) -> Result<Self> {
         use std::os::fd::AsFd;
-        let (conn, root, _, key) = keyboard(shortcut)?;
-        grab(&conn, root, key, shortcut)?;
+        let (conn, key) = if let Some(button) = shortcut.mouse_button() {
+            let (conn, screen) = x11rb::connect(None)?;
+            let root = conn.setup().roots[screen].root;
+            conn.xinput_xi_query_version(2, 1)?.reply()?;
+            conn.xinput_xi_select_events(root, &[xinput::EventMask {
+                deviceid: xinput::Device::ALL_MASTER.into(),
+                mask: vec![Mask::RAW_BUTTON_PRESS],
+            }])?.check()?;
+            (conn, if button > 3 { button + 4 } else { button })
+        } else {
+            let (conn, root, _, key) = keyboard(shortcut)?;
+            grab(&conn, root, key, shortcut)?;
+            (conn, key)
+        };
         let socket = conn.stream().as_fd().try_clone_to_owned()?.into();
         let worker = std::thread::Builder::new().spawn(move || {
             while let Ok(event) = conn.wait_for_event() {
-                if matches!(event, Event::KeyPress(e) if e.detail == key) {
+                if matches!(&event, Event::KeyPress(e) if e.detail == key)
+                    || matches!(&event, Event::XinputRawButtonPress(e) if e.detail == u32::from(key))
+                {
                     let _ = pressed.send(());
                     break;
                 }

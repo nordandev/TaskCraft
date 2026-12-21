@@ -2793,7 +2793,7 @@ dependencies = [
 
 [[package]]
 name = "taskcraft"
-version = "0.3.0"
+version = "1.0.0"
 dependencies = [
  "alsa",
  "aws-lc-rs",

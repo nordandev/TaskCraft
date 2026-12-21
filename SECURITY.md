@@ -28,7 +28,7 @@ These count as vulnerabilities.
 
 - A macro, MIDI pad set or imported file that reads or writes other files, crashes in a way an attacker can control, or makes TaskCraft do anything other than replay its stored actions.
 - Recording that keeps capturing input after you use the Stop shortcut or button.
-- Playback that the configured Stop shortcut cannot stop.
+- Playback or Auto clicker that the configured Stop shortcut cannot stop.
 - Keystrokes that end up anywhere other than memory or the file you save.
 
 A macro that types commands or clicks buttons when you play it is expected behaviour. The README warns about this and says to play only files you trust.

@@ -1,6 +1,20 @@
 <!-- Made by Nordan -->
 # TaskCraft release checklist
 
+## 1.0.0
+
+On Windows x64, all 51 tests passed in debug and release builds, including the TinyTask import fixture. Clippy passed for Windows x64, Windows ARM64 and Linux x86_64.
+
+On Windows build 26300 in Hyper-V, the window reported a 64-pixel large icon and a 16-pixel small icon. F6 started and stopped Auto clicker at the 100/s setting. A separate window received 20 clicks for 10 Double repeats and 10 key presses for 10 Single repeats. F10 cancelled a three-second delay before any clicks reached the window.
+
+On Arch Linux x86_64 under Hyprland, 50 release tests passed. The TinyTask fixture uses screen coordinates and was skipped on Wayland. All 51 tests passed with the X11 backend selected without a live X11 desktop. The Wayland window reported the class `dev.nordan.TaskCraft`. F6 started Auto clicker and F10 stopped it. The MIDI panel listed the ALSA Midi Through port. Esc returned to the recorder, which recorded and replayed a two-event macro.
+
+For both Windows architectures, Setup contained the standalone MSI and the MSI contained the matching portable executable. On Windows x64 in Hyper-V, the update script upgraded both MSI and Setup installations from 0.3.0 to 1.0.0. The installed executable matched the portable build. Both runs verified the Start menu shortcut, restart and removal.
+
+On Arch Linux, the AppImage and tarball contained the same executable as the release build. The AppImage opened on Hyprland. Installation and removal in a temporary home directory kept the test macro and MIDI set.
+
+Windows ARM64 hardware and a physical MIDI controller were not tested.
+
 ## 0.3.0
 
 All 47 tests passed on Windows x64 in debug and release builds. On Arch Linux x86_64 under Wayland, 46 passed and one TinyTask test was ignored. With the X11 backend selected, all 47 passed without a live X11 desktop. Clippy passed on Windows x64, Windows ARM64 and Linux x86_64.
@@ -63,7 +77,7 @@ All 26 tests passed on Windows and Arch Linux under X11, including the optional 
 2. Run `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --release --locked` on each target.
 3. For the optional import test, download [anivers-farm.rec](https://github.com/TinyTaskEditor/Tinytask-Macro-Editor/blob/main/fixtures/anivers-farm.rec). Check that `git hash-object` returns `60c548dfe4ca07917f841f00eea5f264e9aff06d`. Set `TASKCRAFT_REC_SAMPLE` to the file path on Windows or X11 and run `cargo test --release --locked tiny_task_external_recording -- --ignored`. This test only reads the file.
 4. Run `cargo build --release --locked` after the tests. Keep the two x86_64 builds separate.
-5. Test recording and playback in a disposable desktop session. Check F8, F9 and F10 from another window. Try each countdown separately. Disable Auto-update, save, reopen and check that the choice persists. Test Clear on saved and unsaved macros. Import small macros with known output. Test the installer twice and confirm removal leaves saved macros and pad sets intact.
+5. Test recording, playback and Auto clicker in a disposable desktop session. Check F8, F9, F10 and F6 from another window. Test Record delay and Auto clicker Start delay. Disable Auto-update, save, reopen and check that the choice persists. Test Clear on saved and unsaved macros. Import small macros with known output. Test the installer twice and confirm removal leaves saved macros and pad sets intact.
 
 ## Packages
 
@@ -75,4 +89,4 @@ All 26 tests passed on Windows and Arch Linux under X11, including the optional 
 
 ## Publish
 
-Merge the reviewed files into main and push a plain version tag without a `v` prefix, for example `0.3.0`. Upload the eight packages, third-party notices and checksums with the release notes. Download the published files and verify their hashes and GitHub release asset digests against the local copies.
+Merge the reviewed files into main and push a plain version tag without a `v` prefix, for example `1.0.0`. Upload the eight packages, third-party notices and checksums with the release notes. Download the published files and verify their hashes and GitHub release asset digests against the local copies.

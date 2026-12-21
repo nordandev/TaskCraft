@@ -11,7 +11,7 @@ To turn automatic updates off, open Settings, turn off Auto-update and click Sav
 
 To turn automatic updates back on, open Settings, click Auto-update, click Allow and click Save. TaskCraft checks for updates as soon as you save. Reset defaults keeps your Auto-update preference. If TaskCraft cannot read an existing settings file, it turns update checks off for that session and makes no network requests.
 
-TaskCraft waits before it starts a download and again before installation. It waits during recording, playback, countdowns and MIDI pad assignment. It also waits while Settings or a confirmation prompt is open or you have an unsaved macro or MIDI set.
+TaskCraft waits before it starts a download and again before installation. It waits during recording, playback, countdowns and MIDI pad assignment. It also waits while Auto clicker, Settings or a confirmation prompt is open or you have an unsaved macro or MIDI set.
 
 ### What GitHub receives
 
@@ -46,13 +46,13 @@ If the download or verification fails, TaskCraft keeps the current version and s
 
 ## Sound cues
 
-Optional sound cues are off by default. The five WAV files are embedded in TaskCraft and play locally through WinMM on Windows or ALSA on Linux. They make no network requests and write no files to disk.
+Optional sound cues are off by default. The five WAV files are embedded in TaskCraft and play locally through WinMM on Windows or ALSA on Linux. They make no network requests and write no files to disk. MIDI pads and Auto clicker stay silent.
 
 ## Local files
 
 On KDE Plasma with Wayland, TaskCraft loads a temporary KWin script when you record the mouse. The script reports cursor positions and desktop size to TaskCraft over the local session bus. These coordinates stay on your computer. TaskCraft deletes the temporary script file once the script starts and asks KWin to unload it when recording ends. Keyboard-only recording skips this step.
 
-TaskCraft saves a preferences file when you change the defaults.
+TaskCraft saves a preferences file (including Auto clicker options) when you change the defaults.
 
 | System | File |
 | :--- | :--- |
