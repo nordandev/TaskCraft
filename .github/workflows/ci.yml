@@ -1,0 +1,85 @@
+# Made by Nordan
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    uses: ./.github/workflows/windows.yml
+    with:
+      app: TaskCraft
+      rust: 1.100.1
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.100.1
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev
+      - name: Verify the previous Linux packages
+        id: baseline
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          ./.github/ci/previous.ps1 -App TaskCraft -Version $version -Architecture linux-x86_64
+      - name: Test release packages and the Linux updater
+        env:
+          PREVIOUS: ${{ steps.baseline.outputs.previous }}
+        run: bash .github/ci/linux.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux
+          path: dist/
+          if-no-files-found: error
+
+  report:
+    needs: [windows, linux]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check platform results
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | .key + " " + (if .value.result == "success" then "PASS" else "FAIL (" + .value.result + ")" end)' >> "$GITHUB_STEP_SUMMARY"
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: linux
+          path: dist
+      - name: Verify the complete release
+        run: node .github/ci/verify.mjs TaskCraft all
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release
+          path: |
+            dist/*
+            !dist/linux.sha256
+          if-no-files-found: error
+      - if: always()
+        run: |
+          if [[ "${{ job.status }}" == success ]]; then echo 'Release checks PASS'; else echo 'Release checks FAIL'; fi >> "$GITHUB_STEP_SUMMARY"

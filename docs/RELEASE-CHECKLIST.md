@@ -87,6 +87,20 @@ All 26 tests passed on Windows and Arch Linux under X11, including the optional 
 - From the repository root, run `cargo run --manifest-path packaging/Cargo.toml --release --locked -- target/release/taskcraft`. For a cross-build, pass the target-specific executable path. The tool writes the AppImage and tarball to `dist/`.
 - Extract each package and compare its executable with the build. Run the AppImage directly. Write SHA-256 hashes for all eight packages and `THIRD-PARTY-NOTICES.md` to `SHA256SUMS.txt`.
 
+## Repeat the Windows upgrade test
+
+Use an elevated PowerShell session in a clean WCTest guest. Copy the repository scripts, the previous release's verified x64 downloads into `previous/` and the candidate's x64 downloads into `dist/`. Keep the original filenames. Run from the repository root.
+
+```powershell
+./.github/ci/test-windows.ps1 -Architecture x64 -Previous 0.3.0 -Version 1.0.0
+./.github/ci/test-windows.ps1 -Architecture x64 -Previous 0.3.0 -Version 1.0.0 -Interactive
+```
+
+The first run uses silent installers. The second runs the app's update script and waits for the restarted window to close. Both runs compare the installed executable with Portable and check saved macros, MIDI sets and preferences. Use the versions under test in both commands.
+
 ## Publish
 
-Merge the reviewed files into main and push a plain version tag without a `v` prefix, for example `1.0.0`. Upload the eight packages, third-party notices and checksums with the release notes. Download the published files and verify their hashes and GitHub release asset digests against the local copies.
+1. Check the CI summary on the reviewed commit. Pushes, pull requests and manual CI runs build test artifacts only. The Windows jobs test Portable and upgrade both MSI and Setup from the highest earlier stable version on x64 and ARM64. The Linux job checks the tarball and AppImage against the release executable and exercises both update paths.
+2. Run the interactive checks in WCTest and ArchTest. Include global shortcuts, AltGr, recording and playback in other apps, the update prompt and restart, and UI responsiveness. Cover X11, Wayland and Hyprland. Test physical MIDI input on hardware or with device passthrough.
+3. After approval, push a plain version tag without a `v` prefix. A suffix such as `-rc1` selects a pre-release. The tag must match the Cargo version and have a matching release notes file. The Release workflow runs CI on the tag and publishes the eight tested packages, notices and checksums only after every job passes.
+4. Download the published files and verify their hashes and GitHub asset digests against the workflow's `release` artifact.

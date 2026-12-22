@@ -102,6 +102,30 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires previous and current packages from .github/ci/linux.sh"]
+    fn packaged_linux_updates() {
+        let version = env!("CARGO_PKG_VERSION");
+        let stem = format!("dist/TaskCraft-{version}-linux-x86_64");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("taskcraft");
+        let binary = fs::read("target/release/taskcraft").unwrap();
+        let image = fs::read(format!("{stem}.AppImage")).unwrap();
+        let archive = fs::read(format!("{stem}.tar.gz")).unwrap();
+        let previous = env::var("PREVIOUS").unwrap();
+        let old_image = format!("previous/TaskCraft-{previous}-linux-x86_64.AppImage");
+        for (target, old, package, expected) in [
+            (Target::Binary(path.clone()), "previous/taskcraft", &archive, &binary),
+            (Target::AppImage(path.clone()), old_image.as_str(), &image, &image),
+        ] {
+            fs::copy(old, &path).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            target.replace(package).unwrap();
+            assert!(fs::read(&path).unwrap() == *expected);
+            assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o755);
+        }
+    }
+
+    #[test]
     fn updates_only_the_executable_and_preserves_its_permissions() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("taskcraft");
