@@ -3,6 +3,8 @@
 
 Send changes as GitHub pull requests. TaskCraft builds for Windows and for Linux under X11 or Wayland. See the [release checklist](docs/RELEASE-CHECKLIST.md) for Windows and Linux packaging instructions.
 
+Follow the [code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities privately as described in the [security policy](SECURITY.md).
+
 You need a recent stable Rust toolchain, because the crate uses edition 2024. On Linux, the `midir` crate also needs the ALSA development headers and `pkg-config`. On Windows, use the MSVC toolchain with the Visual Studio build tools. `.cargo/config.toml` links the C runtime statically there, so the exe runs without `VCRUNTIME140.dll`.
 
 ## Build commands

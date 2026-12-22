@@ -1,0 +1,43 @@
+# Made by Nordan
+name: Bug report
+description: Report a problem with TaskCraft.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. For a possible vulnerability, follow the [security policy](https://github.com/nordandev/TaskCraft/blob/main/SECURITY.md).
+
+        Use test input in any sample you share. Both `.taskcraft` and `.taskpads` files store keystrokes in plain text.
+  - type: input
+    id: version
+    attributes:
+      label: TaskCraft version or commit
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and desktop
+      description: Give the Windows build number or the Linux distribution and session type. On Wayland, include the compositor and its version.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: For recording or playback problems, include the target app and any shortcuts or settings you changed.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include the exact error message if you saw one. Remove any personal information first.
+    validations:
+      required: true

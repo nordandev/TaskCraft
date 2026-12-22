@@ -1,0 +1,22 @@
+# Made by Nordan
+name: Feature request
+description: Suggest a change to TaskCraft.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe where you get stuck. If it depends on your desktop, mention Windows, X11 or Wayland.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like TaskCraft to do?
+      description: Give an example with test input. Leave private keystrokes out of macros and MIDI sets.
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: How do you handle this today?
