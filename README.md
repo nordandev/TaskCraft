@@ -146,7 +146,7 @@ You can change Record, Play, Stop and Auto clicker. Pick a function key or combi
 
 When you upgrade, TaskCraft restores the fixed shortcuts and reassigns conflicts to free function keys. If you already use F6, check Settings for your Auto clicker shortcut.
 
-Use Tab or Shift+Tab to move between controls, Left or Right on the theme switch and Auto clicker Speed slider, and Enter or Space to activate a control. A mouse click hides the focus ring.
+Use Tab or Shift+Tab to move between controls, Left or Right on the theme switch and Auto clicker Speed slider, and Enter or Space to activate a control. A mouse click hides the focus ring. See [Accessibility](ACCESSIBILITY.md) for keyboard instructions and known limitations.
 
 ## MIDI pads
 
