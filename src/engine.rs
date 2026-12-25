@@ -1,19 +1,22 @@
 // Made by Nordan
 use crate::{
-    Result, Shortcut,
+    Message, Result, Shortcut,
     platform::{Device, PadOutput},
     settings::InputSource,
     sound::{Cue, Sounds},
     tape::{Action, MAX_EVENTS, MAX_MS, Tape},
 };
+use iced::Task;
 use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     },
-    thread::{self, JoinHandle},
+    thread,
     time::{Duration, Instant},
 };
+
+const PASS_GAP: Duration = Duration::from_millis(50);
 
 #[derive(Default)]
 pub struct Progress {
@@ -26,7 +29,7 @@ pub struct Progress {
 }
 
 pub enum Job {
-    Click(crate::clicker::Options),
+    Click(crate::clicker::Options, PadOutput),
     Record {
         delay: bool,
         source: InputSource,
@@ -41,6 +44,7 @@ pub enum Job {
     },
 }
 
+#[derive(Clone, Debug)]
 pub enum Outcome {
     Clicked(u32),
     Recorded(Tape, bool),
@@ -53,7 +57,6 @@ pub struct Session {
     pub started: Instant,
     pub recording: bool,
     pub countdown: bool,
-    pub worker: JoinHandle<std::result::Result<Outcome, String>>,
 }
 
 impl Job {
@@ -63,15 +66,19 @@ impl Job {
 }
 
 impl Session {
-    pub fn start(job: Job, stop: Shortcut, sounds: bool) -> Self {
-        let started = Instant::now();
-        let recording = matches!(job, Job::Record { .. });
-        let countdown = job.countdown();
+    /// Starts the worker. The task reports `Message::Finished` once and must reach Iced.
+    pub fn start(job: Job, stop: Shortcut, sounds: bool) -> (Self, Task<Message>) {
         let progress = Arc::<Progress>::default();
-        let state = progress.clone();
-        let worker = thread::spawn(move || {
+        let session = Self {
+            started: Instant::now(),
+            recording: matches!(job, Job::Record { .. }),
+            countdown: job.countdown(),
+            progress: progress.clone(),
+        };
+        let result = spawn(move || {
             let sounds = Sounds::new(sounds);
-            let result = run(job, &state, stop, &sounds);
+            // The device closes before the result is sent, so its shortcut is free again.
+            let result = run(job, &progress, stop, &sounds);
             match &result {
                 Ok(Outcome::Recorded(..)) => sounds.play(Cue::RecordEnd),
                 Ok(Outcome::Finished) => sounds.play(Cue::PlayEnd),
@@ -80,22 +87,47 @@ impl Session {
             }
             result.map_err(|e| e.to_string())
         });
-        Self {
-            started,
-            recording,
-            countdown,
-            progress,
-            worker,
+        let task = Task::perform(result, |r| Message::Finished(Arc::new(r)));
+        (session, task)
+    }
+}
+
+/// Runs `work` on its own thread and resolves as soon as it ends.
+fn spawn(
+    work: impl FnOnce() -> std::result::Result<Outcome, String> + Send + 'static,
+) -> impl Future<Output = std::result::Result<Outcome, String>> {
+    let rx = crate::background(work);
+    async move {
+        rx.await
+            .unwrap_or_else(|_| Err("The session ended unexpectedly.".into()))
+    }
+}
+
+/// Sleeps until `due`. Returns false as soon as the user stops the session.
+pub fn wait(
+    due: Instant,
+    state: &Progress,
+    mut stopped: impl FnMut() -> Result<bool>,
+) -> Result<bool> {
+    loop {
+        if state.stop.load(Relaxed) || stopped()? {
+            return Ok(false);
         }
+        let delay = due.saturating_duration_since(Instant::now());
+        if delay.is_zero() {
+            return Ok(true);
+        }
+        thread::sleep(delay.min(Duration::from_millis(8)));
     }
 }
 
 fn run(job: Job, state: &Progress, shortcut: Shortcut, sounds: &Sounds) -> Result<Outcome> {
     let (output, instant) = match &job {
         Job::Play { output, midi, .. } => (output.as_ref(), *midi),
-        Job::Record { .. } | Job::Click(_) => (None, false),
+        Job::Click(_, output) => (Some(output), false),
+        Job::Record { .. } => (None, false),
     };
-    let absolute = matches!(&job, Job::Play { tape, .. } if !instant && tape.absolute_pointer());
+    let absolute = matches!(&job, Job::Play { tape, .. } if tape.absolute_pointer());
     let mut device = Device::open(
         matches!(job, Job::Record { .. }),
         output,
@@ -115,16 +147,14 @@ fn run(job: Job, state: &Progress, shortcut: Shortcut, sounds: &Sounds) -> Resul
             }
         }
     }
-    let mut pending = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while job.countdown() && Instant::now() < deadline {
-        if state.stop.load(Relaxed) || device.poll(&mut pending)? {
+    if job.countdown() {
+        let due = Instant::now() + Duration::from_secs(3);
+        if !wait(due, state, || device.poll(&mut Vec::new()))? {
             return Ok(Outcome::Cancelled);
         }
-        thread::sleep(Duration::from_millis(8));
     }
     match job {
-        Job::Click(options) => {
+        Job::Click(options, _) => {
             crate::clicker::run(options, state, shortcut, &mut device).map(Outcome::Clicked)
         }
         Job::Record {
@@ -135,6 +165,7 @@ fn run(job: Job, state: &Progress, shortcut: Shortcut, sounds: &Sounds) -> Resul
             state.ready.store(true, Relaxed);
             sounds.play(Cue::RecordStart);
             let mut pressed = [false; 256];
+            let mut pending = Vec::new();
             let start = Instant::now();
             let mut tape = Tape::new();
             loop {
@@ -212,7 +243,10 @@ fn run(job: Job, state: &Progress, shortcut: Shortcut, sounds: &Sounds) -> Resul
                 if pass == repeats {
                     break;
                 }
-                thread::sleep(Duration::from_millis(50));
+                let due = Instant::now() + PASS_GAP;
+                if !wait(due, state, || device.poll(&mut Vec::new()))? {
+                    return Ok(Outcome::Cancelled);
+                }
             }
             Ok(Outcome::Finished)
         }
@@ -270,7 +304,6 @@ fn play_once(
         0
     };
     let start = Instant::now();
-    let mut pending = Vec::new();
     for index in 0..=tape.events.len() {
         let ms = tape.events.get(index).map_or_else(
             || {
@@ -283,20 +316,16 @@ fn play_once(
             |e| e.0,
         );
         let due = start + scaled(ms.saturating_sub(offset), speed);
-        loop {
-            if state.stop.load(Relaxed) || device.poll(&mut pending)? {
-                return Ok(false);
-            }
+        let running = wait(due, state, || {
             state.elapsed.store(
                 (start.elapsed().as_millis() * speed as u128 / 100).min(tape.duration_ms as u128)
                     as u32,
                 Relaxed,
             );
-            let delay = due.saturating_duration_since(Instant::now());
-            if delay.is_zero() {
-                break;
-            }
-            thread::sleep(delay.min(Duration::from_millis(8)));
+            device.poll(&mut Vec::new())
+        })?;
+        if !running {
+            return Ok(false);
         }
         if let Some(&(_, action)) = tape.events.get(index) {
             device.send(action)?;
@@ -309,6 +338,38 @@ fn play_once(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_reports_its_result_or_a_panic() {
+        let runtime = iced::executor::Default::new().unwrap();
+        let result = runtime.block_on(spawn(|| Ok(Outcome::Clicked(3))));
+        assert!(matches!(result, Ok(Outcome::Clicked(3))));
+        let result = runtime.block_on(spawn(|| panic!("Expected by this test.")));
+        assert_eq!(result.unwrap_err(), "The session ended unexpectedly.");
+    }
+
+    #[test]
+    fn waiting_ends_on_time_or_on_stop() {
+        let state = Progress::default();
+        let due = Instant::now() + Duration::from_millis(20);
+        assert!(wait(due, &state, || Ok(false)).unwrap());
+        assert!(Instant::now() >= due);
+
+        let far = Instant::now() + Duration::from_secs(3600);
+        let mut polls = 0;
+        let shortcut = || {
+            polls += 1;
+            Ok(polls == 3)
+        };
+        assert!(!wait(far, &state, shortcut).unwrap());
+        assert_eq!(polls, 3);
+        assert!(wait(far, &state, || Err("Device lost.".into())).is_err());
+
+        // Stop wins even when the next event is already due.
+        state.stop.store(true, Relaxed);
+        assert!(!wait(due, &state, || Ok(false)).unwrap());
+    }
+
     #[test]
     fn only_recording_has_a_countdown() {
         for delay in [false, true] {

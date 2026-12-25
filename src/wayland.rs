@@ -24,7 +24,8 @@ use std::{
         fd::{AsFd, AsRawFd},
         unix::{fs::OpenOptionsExt, net::UnixStream},
     },
-    thread::{self, JoinHandle},
+    path::Path,
+    thread,
 };
 
 const KEYBOARD: &str = "TaskCraft Keyboard";
@@ -149,13 +150,42 @@ impl Hotkey {
     }
 }
 
+// The kernel prints native words in hex, highest first, without leading zero words.
+fn has_any(bitmap: &str, codes: &[u16]) -> Option<bool> {
+    let width = usize::BITS as usize;
+    let mut matched = None;
+    for (index, word) in bitmap.split_ascii_whitespace().rev().enumerate() {
+        let bits = usize::from_str_radix(word, 16).ok()?;
+        *matched.get_or_insert(false) |= codes.iter().any(|&code| {
+            let code = usize::from(code);
+            code / width == index && bits & (1 << (code % width)) != 0
+        });
+    }
+    matched
+}
+
+// Closing an event device waits for the kernel. Skip opening one only if sysfs proves
+// that it cannot match.
+fn may_match(device: &Path, codes: &[u16]) -> bool {
+    let read = |file: &str| fs::read_to_string(device.join(file)).ok();
+    let own = read("name")
+        .is_some_and(|name| matches!(name.trim_end_matches('\n'), KEYBOARD | MOUSE | POINTER));
+    !own && read("capabilities/key")
+        .and_then(|bitmap| has_any(&bitmap, codes))
+        .unwrap_or(true)
+}
+
 fn sources(shortcut: Hotkey, source: Option<InputSource>) -> Result<Vec<Source>> {
     let record_mouse = source.is_some_and(InputSource::mouse);
+    let codes = [shortcut.key.0, KeyCode::BTN_LEFT.0];
+    let wanted = if record_mouse { &codes[..] } else { &codes[..1] };
     let mut inputs = vec![];
     let mut has_keyboard = false;
     let entries = fs::read_dir("/dev/input").map_err(|_| "Wayland needs access to /dev/input.")?;
     for entry in entries.flatten() {
-        if !entry.file_name().as_encoded_bytes().starts_with(b"event") {
+        let name = entry.file_name();
+        let sysfs = Path::new("/sys/class/input").join(&name).join("device");
+        if !name.as_encoded_bytes().starts_with(b"event") || !may_match(&sysfs, wanted) {
             continue;
         }
         let Ok(file) = OpenOptions::new()
@@ -245,8 +275,9 @@ fn shortcut_pressed(inputs: &mut [Source], shortcut: Hotkey) -> Result<bool> {
 }
 
 pub struct GlobalKey {
-    cancel: UnixStream,
-    worker: Option<JoinHandle<()>>,
+    // Closing this endpoint wakes poll. evdev listeners do not grab the key, so the
+    // UI need not wait for the worker to close its devices. App rejects stale presses.
+    _cancel: UnixStream,
 }
 
 impl GlobalKey {
@@ -254,9 +285,10 @@ impl GlobalKey {
         let shortcut = Hotkey::new(binding)?;
         let mut inputs = sources(shortcut, None)?;
         let (cancel, wake) = UnixStream::pair()?;
-        let worker = thread::Builder::new().spawn(move || {
+        thread::Builder::new().spawn(move || {
             loop {
-                let mut fds = vec![PollFd::new(wake.as_fd(), PollFlags::POLLIN)];
+                let mut fds = Vec::with_capacity(inputs.len() + 1);
+                fds.push(PollFd::new(wake.as_fd(), PollFlags::POLLIN));
                 fds.extend(
                     inputs
                         .iter()
@@ -278,19 +310,7 @@ impl GlobalKey {
                 }
             }
         })?;
-        Ok(Self {
-            cancel,
-            worker: Some(worker),
-        })
-    }
-}
-
-impl Drop for GlobalKey {
-    fn drop(&mut self) {
-        let _ = self.cancel.shutdown(std::net::Shutdown::Both);
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
+        Ok(Self { _cancel: cancel })
     }
 }
 
@@ -318,10 +338,9 @@ impl Device {
         let output = if recording {
             None
         } else {
-            Some(match pads {
-                Some(p) => p,
-                None => Output::shared(absolute)?,
-            })
+            let output = pads.unwrap_or_default();
+            output.ensure(absolute)?;
+            Some(output)
         };
         Ok(Self {
             inputs,
@@ -376,24 +395,47 @@ impl Device {
 
     pub fn send(&mut self, action: Action) -> Result<()> {
         self.output
-            .as_mut()
+            .as_ref()
             .ok_or("Playback is not active.")?
-            .lock()
-            .map_err(|_| "MIDI output failed.")?
             .send(action)
     }
 }
 
-pub type SharedOutput = std::sync::Arc<std::sync::Mutex<Output>>;
+#[derive(Clone, Default)]
+pub struct SharedOutput(std::sync::Arc<std::sync::Mutex<Option<Output>>>);
 
-pub struct Output {
+impl SharedOutput {
+    pub fn ensure(&self, absolute: bool) -> Result<()> {
+        let mut slot = self.0.lock().map_err(|_| "Playback output failed.")?;
+        if slot.is_none() {
+            *slot = Some(Output::new()?);
+        }
+        let output = slot.as_mut().unwrap();
+        if absolute && output.pointer.is_none() {
+            output.pointer = Some(Output::pointer()?);
+        }
+        Ok(())
+    }
+
+    fn send(&self, action: Action) -> Result<()> {
+        let mut slot = self.0.lock().map_err(|_| "Playback output failed.")?;
+        let result = slot.as_mut().ok_or("Playback output failed.")?.send(action);
+        if result.is_err() {
+            // Disconnect any held keys and let the next session reopen the devices.
+            *slot = None;
+        }
+        result
+    }
+}
+
+struct Output {
     keyboard: VirtualDevice,
     mouse: VirtualDevice,
     pointer: Option<VirtualDevice>,
 }
 
 impl Output {
-    pub fn shared(absolute: bool) -> Result<SharedOutput> {
+    fn new() -> Result<Self> {
         let keys: AttributeSet<_> = (1..=255).map(KeyCode).collect();
         let buttons: AttributeSet<_> = BUTTONS.into_iter().map(KeyCode).collect();
         let axes: AttributeSet<_> = [Axis::REL_X, Axis::REL_Y, Axis::REL_WHEEL, Axis::REL_HWHEEL]
@@ -408,24 +450,22 @@ impl Output {
             .with_keys(&buttons)?
             .with_relative_axes(&axes)?
             .build()?;
-        let pointer = if absolute {
-            let axis = |code| UinputAbsSetup::new(code, AbsInfo::new(0, 0, 65535, 0, 0, 0));
-            Some(
-                builder()?
-                    .name(POINTER)
-                    .with_keys(&buttons)?
-                    .with_absolute_axis(&axis(Abs::ABS_X))?
-                    .with_absolute_axis(&axis(Abs::ABS_Y))?
-                    .build()?,
-            )
-        } else {
-            None
-        };
-        Ok(std::sync::Arc::new(std::sync::Mutex::new(Self {
-            pointer,
+        Ok(Self {
+            pointer: None,
             keyboard,
             mouse,
-        })))
+        })
+    }
+
+    fn pointer() -> Result<VirtualDevice> {
+        let buttons: AttributeSet<_> = BUTTONS.into_iter().map(KeyCode).collect();
+        let axis = |code| UinputAbsSetup::new(code, AbsInfo::new(0, 0, 65535, 0, 0, 0));
+        Ok(VirtualDevice::builder()?
+            .name(POINTER)
+            .with_keys(&buttons)?
+            .with_absolute_axis(&axis(Abs::ABS_X))?
+            .with_absolute_axis(&axis(Abs::ABS_Y))?
+            .build()?)
     }
 
     fn send(&mut self, action: Action) -> Result<()> {
@@ -466,6 +506,72 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_a_shortcut_wakes_an_idle_listener() {
+        let (cancel, wake) = UnixStream::pair().unwrap();
+        let key = GlobalKey { _cancel: cancel };
+        let mut fds = [PollFd::new(wake.as_fd(), PollFlags::POLLIN)];
+        assert_eq!(poll(&mut fds, 0u16).unwrap(), 0);
+        drop(key);
+        assert_eq!(poll(&mut fds, 1000u16).unwrap(), 1);
+        assert_eq!(fds[0].any(), Some(true));
+    }
+
+    // Key bitmaps of a PC keyboard, a five-button mouse and a power button.
+    const PC_KEYS: &str = "402000000 3803078f800d001 feffffdfffefffff fffffffffffffffe\n";
+    const MOUSE_KEYS: &str = "1f0000 0 0 0 0\n";
+    const POWER_KEYS: &str = "10000000000000 0\n";
+
+    #[test]
+    fn sysfs_bitmaps_match_shortcuts_and_mouse_buttons() {
+        let code = |vk| Hotkey::new(Shortcut { vk, mods: 0 }).unwrap().key.0;
+        for vk in 112..=123 {
+            assert_eq!(has_any(PC_KEYS, &[code(vk)]), Some(true));
+            assert_eq!(has_any(MOUSE_KEYS, &[code(vk)]), Some(false));
+            assert_eq!(has_any(POWER_KEYS, &[code(vk)]), Some(false));
+        }
+        // The Auto clicker shortcut can be the middle button or a side button.
+        for vk in 4..=6 {
+            assert_eq!(has_any(MOUSE_KEYS, &[code(vk)]), Some(true));
+            assert_eq!(has_any(PC_KEYS, &[code(vk)]), Some(false));
+        }
+        // Recording the mouse needs both the Stop key and the left button.
+        let recording = [code(121), KeyCode::BTN_LEFT.0];
+        assert_eq!(has_any(PC_KEYS, &recording), Some(true));
+        assert_eq!(has_any(MOUSE_KEYS, &recording), Some(true));
+        assert_eq!(has_any(POWER_KEYS, &recording), Some(false));
+        assert_eq!(has_any(POWER_KEYS, &[116]), Some(true));
+        assert_eq!(has_any("0\n", &recording), Some(false));
+        for unknown in ["", "\n", "xyz 0", "1ffffffffffffffff 0"] {
+            assert_eq!(has_any(unknown, &recording), None);
+        }
+    }
+
+    #[test]
+    fn devices_are_skipped_only_when_sysfs_rules_them_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let f10 = [68];
+        assert!(may_match(path, &f10));
+        fs::create_dir(path.join("capabilities")).unwrap();
+        let bitmap = path.join("capabilities/key");
+        for (content, expected) in [(PC_KEYS, true), (MOUSE_KEYS, false), ("?\n", true)] {
+            fs::write(&bitmap, content).unwrap();
+            assert_eq!(may_match(path, &f10), expected);
+        }
+        fs::write(&bitmap, PC_KEYS).unwrap();
+        for (name, expected) in [
+            ("AT Translated Set 2 keyboard\n", true),
+            ("TaskCraft Keyboard\n", false),
+            ("TaskCraft Mouse\n", false),
+            ("TaskCraft Absolute Pointer\n", false),
+        ] {
+            fs::write(path.join("name"), name).unwrap();
+            assert_eq!(may_match(path, &f10), expected);
+        }
+    }
+
     #[test]
     fn absolute_axes_are_normalized_and_sent_as_a_pair() {
         let range = AbsInfo::new(0, -100, 100, 0, 0, 0);

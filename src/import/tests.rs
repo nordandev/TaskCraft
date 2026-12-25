@@ -127,6 +127,39 @@ fn text_and_current_pointer_work_without_screen_coordinates() {
 }
 
 #[test]
+fn field_limits_do_not_truncate_commands_or_literal_text() {
+    let mcr = open(
+        "test.mcr",
+        b"TyPe TeXt : a : b : c : d : e : f : g\nKeyboard : B : KEYpress",
+    )
+    .unwrap();
+    let ahk = open(
+        "test.ahk",
+        b"#rEQuiRes AutoHotKey V2.0\nSENDtext \"a : b : c : d : e : f : g\"\nSeNd \"{b DOWN}{b Up}\"",
+    )
+    .unwrap();
+    assert_eq!(mcr.events, ahk.events);
+    for (name, line) in [
+        ("test.mcr", "Mouse : 0 : 0 : Click : 0 : 1 : 0 : extra"),
+        ("test.mcr", "Keyboard : B : KeyPress : extra"),
+        ("test.ahk", "Click 1, 2, Right, 3, extra"),
+        ("test.ahk", "MouseMove 1, 2, 0, extra"),
+        ("test.ahk", "#Requires AutoHotkey V2.0\nSEND unquoted"),
+    ] {
+        assert!(open(name, line.as_bytes()).is_err(), "{line}");
+    }
+}
+
+#[test]
+fn repeats_preserve_press_order_and_time() {
+    let pairs = open("test.ahk", b"Click 0\nSleep 9\nSend {x 2}\nClick Right 2").unwrap();
+    let key = open("key.ahk", b"Sleep 9\nSend {x down}{x up}").unwrap();
+    assert_eq!(pairs.events[..4], key.events.repeat(2));
+    let click = [(9, Action::Button(3, true)), (9, Action::Button(3, false))];
+    assert_eq!(pairs.events[4..], click.repeat(2));
+}
+
+#[test]
 fn repeats_fit_the_remaining_event_budget() {
     for command in ["Click 60000", "Send {x 60000}"] {
         assert_eq!(open("test.ahk", command.as_bytes()).unwrap().events.len(), MAX_EVENTS);

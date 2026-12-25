@@ -1,5 +1,10 @@
 // Made by Nordan
-use crate::{Result, Shortcut, engine::Progress, platform::Device, tape::Action};
+use crate::{
+    Result, Shortcut,
+    engine::{Progress, wait},
+    platform::Device,
+    tape::Action,
+};
 use iced::keyboard::{Key, Modifiers, key::Named};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -91,21 +96,15 @@ pub fn run(options: Options, state: &Progress, stop: Shortcut, device: &mut Devi
     options.validate(stop)?;
     let down = options.press()?;
     let (up, _) = down.release().ok_or("Invalid clicker input.")?;
-    let mut pending = Vec::new();
     let interval = Duration::from_secs(1) / u32::from(options.rate);
     let pair_gap = (interval / 2).min(Duration::from_millis(60));
     let mut due = Instant::now() + Duration::from_secs(options.delay.into());
     let mut second = false;
     let mut count = 0u32;
     loop {
-        if state.stop.load(Relaxed) || device.poll(&mut pending)? {
-            break;
-        }
         let next = if second { due + pair_gap } else { due };
-        let remaining = next.saturating_duration_since(Instant::now());
-        if !remaining.is_zero() {
-            thread::sleep(remaining.min(Duration::from_millis(8)));
-            continue;
+        if !wait(next, state, || device.poll(&mut Vec::new()))? {
+            break;
         }
         state.ready.store(true, Relaxed);
         device.send(down)?;

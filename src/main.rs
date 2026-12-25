@@ -3,6 +3,7 @@
 
 mod clicker;
 mod engine;
+mod files;
 mod icons;
 mod import;
 mod install;
@@ -29,7 +30,6 @@ use iced::{
     time, window,
 };
 use std::{
-    path::Path,
     sync::{Arc, atomic::Ordering::Relaxed},
     time::Duration,
 };
@@ -44,7 +44,14 @@ fn main() -> iced::Result {
         return Ok(());
     }
     #[cfg(windows)]
-    platform::init_ui_thread();
+    {
+        // Windows locks the working directory. Let MSI remove the install folder
+        // even while the user still has an unsaved recording open.
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            let _ = std::env::set_current_dir(root);
+        }
+        platform::init_ui_thread();
+    }
     iced::application(App::boot, App::update, App::view)
         .title(App::title)
         .subscription(App::subscription)
@@ -131,20 +138,23 @@ enum Message {
     PointerPressed(Option<iced::mouse::Button>),
     Rate(u8),
     SaveRate,
-    Key(keyboard::Event),
+    Key(Key, keyboard::Modifiers),
     Global(u64, Binding, bool),
     Checked(u64, updates::Status),
     MidiHit(midi::Hit),
     MidiScanned(midi::Scan),
+    Finished(Arc<std::result::Result<Outcome, String>>),
+    FileDone(std::result::Result<Option<files::Change>, String>),
     Opened(window::Id),
     Scale(window::Id, f32),
     Slide(u16),
     Settle,
     Frame(time::Instant),
-    Tick,
+    RefreshProgress,
 }
 
 struct App {
+    window: Option<window::Id>,
     prefs: Preferences,
     editor: Option<Editor>,
     pads: midi::Pads,
@@ -160,6 +170,7 @@ struct App {
     tape: Arc<Tape>,
     name: String,
     dirty: bool,
+    file_busy: bool,
     speed: usize,
     repeats: usize,
     session: Option<Session>,
@@ -171,9 +182,32 @@ struct App {
     closing: bool,
 }
 
+// Dropping the sender on a spawn failure or panic wakes the receiver with an error.
+fn background<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> iced::futures::channel::oneshot::Receiver<T> {
+    let (tx, rx) = iced::futures::channel::oneshot::channel();
+    let _ = std::thread::Builder::new().spawn(move || {
+        let _ = tx.send(work());
+    });
+    rx
+}
+
+fn combine(a: Task<Message>, b: Task<Message>) -> Task<Message> {
+    match (a.units(), b.units()) {
+        (0, _) => b,
+        (_, 0) => a,
+        _ => Task::batch([a, b]),
+    }
+}
+
 impl App {
     fn boot() -> (Self, Task<Message>) {
         let mut app = Self::with_preferences(Preferences::load());
+        // A zero-delay shortcut can run before Wayland discovers a newly created device.
+        if app.prefs.clicker.delay == 0 {
+            let _ = app.output().prepare(false);
+        }
         #[cfg(windows)]
         if std::env::args_os().nth(1).is_some_and(|arg| arg == "--update-failed") {
             app.update_failed();
@@ -198,6 +232,7 @@ impl App {
 
     fn new() -> Self {
         Self {
+            window: None,
             prefs: Preferences::default(),
             editor: None,
             pads: midi::Pads::default(),
@@ -213,6 +248,7 @@ impl App {
             tape: Arc::new(Tape::new()),
             name: "No recording".into(),
             dirty: false,
+            file_busy: false,
             speed: 3,
             repeats: 0,
             session: None,
@@ -237,8 +273,13 @@ impl App {
 
     fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
-            keyboard::listen().map(Message::Key),
-            iced::event::listen_with(|event, _, id| match event {
+            iced::event::listen_with(|event, status, id| match event {
+                iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key,
+                    modifiers,
+                    repeat: false,
+                    ..
+                }) if status == iced::event::Status::Ignored => Some(Message::Key(key, modifiers)),
                 iced::Event::Mouse(iced::mouse::Event::ButtonPressed(button)) => {
                     Some(Message::PointerPressed(Some(button)))
                 }
@@ -256,7 +297,7 @@ impl App {
             }),
         ];
         if self.session.is_some() {
-            subs.push(time::every(Duration::from_millis(40)).map(|_| Message::Tick));
+            subs.push(time::every(Duration::from_millis(40)).map(|_| Message::RefreshProgress));
         }
         if self.editor.as_ref().is_some_and(Editor::moving) {
             subs.push(window::frames().map(Message::Frame));
@@ -266,6 +307,9 @@ impl App {
 
     fn enabled(&self, c: Control) -> bool {
         use Control::*;
+        if self.file_busy {
+            return c == Close;
+        }
         if self.confirm.is_some() {
             return matches!(c, Cancel | Discard | Close);
         }
@@ -331,17 +375,11 @@ impl App {
         }
     }
 
-    fn key(&mut self, event: keyboard::Event) -> Option<Control> {
+    fn key(&mut self, key: Key, modifiers: keyboard::Modifiers) -> Option<Control> {
         use Control::*;
-        let keyboard::Event::KeyPressed {
-            key,
-            modifiers,
-            repeat: false,
-            ..
-        } = event
-        else {
+        if self.file_busy {
             return None;
-        };
+        }
         if self.picking_input {
             if matches!(key, Key::Named(Named::Escape)) {
                 self.picking_input = false;
@@ -392,9 +430,7 @@ impl App {
             return None;
         }
         let binding = shortcut.and_then(|k| self.prefs.find(k));
-        if self.editor.is_some()
-            && (binding == Some(Binding::Back) || matches!(key, Key::Named(Named::Escape)))
-        {
+        if self.editor.is_some() && matches!(key, Key::Named(Named::Escape)) {
             return Some(Cancel);
         }
         match key.as_ref() {
@@ -472,8 +508,7 @@ impl App {
             }
             Key::Named(Named::Enter | Named::Space) => self.focus,
             Key::Named(Named::Escape) if self.confirm.is_some() => Some(Cancel),
-            _ if self.editor.is_some() => None,
-            _ if self.confirm.is_some() => (binding == Some(Binding::Back)).then_some(Cancel),
+            _ if self.editor.is_some() || self.confirm.is_some() => None,
             _ => match binding? {
                 Binding::Back if self.clicker_open => Some(Clicker),
                 Binding::Clicker if matches!(self.keys[Binding::Clicker as usize], Some(Ok(_))) => None,
@@ -490,8 +525,7 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
-        let task = self.handle(message);
-        let task = Task::batch([task, self.advance_update()]);
+        let mut task = combine(self.handle(message), self.advance_update());
         let clicking = self.clicker_open && self.session.is_some();
         if self.closing || !(self.enabled(Control::Click) || clicking) {
             if self.keys.iter().any(Option::is_some) {
@@ -499,7 +533,6 @@ impl App {
             }
             return task;
         }
-        let mut tasks = vec![task];
         for binding in [Binding::Record, Binding::Play, Binding::Clicker] {
             let active = self.enabled(binding.action()) || (clicking && binding == Binding::Clicker);
             if !active || self.keys[binding as usize].is_some() {
@@ -510,20 +543,22 @@ impl App {
             self.keys[binding as usize] = Some(match platform::GlobalKey::register(sender, key) {
                 Ok(key) => {
                     let id = self.registration;
-                    tasks.push(Task::perform(receiver, move |r| {
+                    let pressed = Task::perform(receiver, move |r| {
                         Message::Global(id, binding, r.is_ok())
-                    }));
+                    });
+                    task = combine(task, pressed);
                     Ok(key)
                 }
                 Err(_) => Err(()),
             });
         }
-        Task::batch(tasks)
+        task
     }
 
     fn can_update(&self) -> bool {
         self.prefs.check_updates
             && !self.closing
+            && !self.file_busy
             && !self.dirty
             && !self.pads.dirty
             && self.session.is_none()
@@ -634,10 +669,7 @@ impl App {
                 };
                 Theme(dark)
             }
-            Message::MidiHit(hit) => {
-                self.pad_hit(hit);
-                return Task::none();
-            }
+            Message::MidiHit(hit) => return self.pad_hit(hit),
             Message::MidiScanned(scan) => {
                 if let Err(e) = self.pads.scanned(scan)
                     && self.pads.visible
@@ -679,6 +711,7 @@ impl App {
                 }
             }
             Message::Opened(id) => {
+                self.window = Some(id);
                 let scale = window::scale_factor(id).map(move |scale| Message::Scale(id, scale));
                 #[cfg(windows)]
                 let scale = Task::batch([scale, window::run(id, platform::set_taskbar_icon).discard()]);
@@ -688,22 +721,18 @@ impl App {
                 self.icons = icons::Icons::new(scale);
                 return window::set_icon(id, icons::Icons::window(scale));
             }
-            Message::Tick => {
-                if self
-                    .session
-                    .as_ref()
-                    .is_some_and(|s| s.worker.is_finished())
-                {
-                    self.finish();
-                    if self.closing {
-                        self.closing = false;
-                        return self.handle(Message::Press(Close));
-                    }
-                }
-                return Task::none();
+            // The view reads progress from the worker. Finished arrives separately.
+            Message::RefreshProgress => return Task::none(),
+            Message::Finished(result) => {
+                self.finish(Arc::unwrap_or_clone(result));
+                return self.resume_close();
             }
-            Message::Key(event) => {
-                let Some(c) = self.key(event) else {
+            Message::FileDone(result) => {
+                self.finish_file(result);
+                return self.resume_close();
+            }
+            Message::Key(key, modifiers) => {
+                let Some(c) = self.key(key, modifiers) else {
                     return Task::none();
                 };
                 c
@@ -737,6 +766,11 @@ impl App {
             }
         };
         if !self.enabled(action) {
+            return Task::none();
+        }
+        if self.file_busy {
+            self.closing = true;
+            self.notice = "TaskCraft will close when the file operation finishes.".into();
             return Task::none();
         }
         if let Some(session) = &self.session {
@@ -853,6 +887,12 @@ impl App {
             Clicker => {
                 self.release_keys();
                 self.clicker_open ^= true;
+                if self.clicker_open {
+                    // Give Wayland time to discover the devices before a zero-delay click.
+                    let _ = self.output().prepare(false);
+                } else if self.tape.events.is_empty() && self.prefs.clicker.delay != 0 {
+                    self.playback_output = None;
+                }
                 self.focus = None;
             }
             PickInput => {
@@ -879,21 +919,15 @@ impl App {
                 self.save_clicker();
             }
             Click => {
-                self.release_keys();
                 self.clicker_open = true;
-                self.session = Some(Session::start(
-                    Job::Click(self.prefs.clicker),
-                    self.prefs.key(Binding::Stop),
-                    false,
-                ));
-                self.focus = None;
+                let job = Job::Click(self.prefs.clicker, self.output().clone());
+                return self.start(job, false);
             }
             Settings => {
                 self.editor = Some(Editor::new(self.prefs));
                 self.focus = None;
             }
             Record | Play => {
-                self.release_keys();
                 let job = if action == Record {
                     Job::Record {
                         delay: self.prefs.record_delay,
@@ -909,35 +943,20 @@ impl App {
                         output: self.playback_output.clone(),
                     }
                 };
-                self.session = Some(Session::start(
-                    job,
-                    self.prefs.key(Binding::Stop),
-                    self.prefs.sounds,
-                ));
-                self.focus = None;
+                return self.start(job, self.prefs.sounds);
             }
             Midi | Scan | NextPort | Connect | Learn | Assign | PreviousPad | NextPad | Remove
             | Undo => return self.pad_action(action),
             Clear => {
                 self.release_keys();
-                self.playback_output = None;
+                if self.prefs.clicker.delay != 0 {
+                    self.playback_output = None;
+                }
                 self.tape = Arc::new(Tape::new());
                 self.name = "No recording".into();
                 self.dirty = false;
             }
-            Save | Open => {
-                self.release_keys();
-                let result = if self.pads.visible {
-                    self.pad_file(action == Save)
-                } else {
-                    self.file(action == Save)
-                };
-                self.pads.reset();
-                if let Err(e) = result {
-                    self.notice = e.to_string();
-                    self.error = true;
-                }
-            }
+            Save | Open => return self.file(action == Save),
             Close => {
                 // Release the global shortcuts before Iced shuts down its event loop.
                 self.closing = true;
@@ -955,56 +974,43 @@ impl App {
         Task::none()
     }
 
-    fn file(&mut self, save: bool) -> Result<()> {
-        let path = if save {
-            rfd::FileDialog::new()
-                .add_filter("TaskCraft macro", &["taskcraft"])
-                .set_title("Save macro")
-                .set_file_name(if self.dirty {
-                    "Recording.taskcraft"
-                } else {
-                    &self.name
-                })
-                .save_file()
-        } else {
-            rfd::FileDialog::new()
-                .add_filter("Supported macros", &["taskcraft", "rec", "ahk", "mcr"])
-                .add_filter("TaskCraft", &["taskcraft"])
-                .add_filter("TinyTask", &["rec"])
-                .add_filter("AutoHotkey", &["ahk"])
-                .add_filter("Jitbit Macro Recorder", &["mcr"])
-                .set_title("Open macro")
-                .pick_file()
-        };
-        let Some(path) = path else { return Ok(()) };
-        if save {
-            self.tape.save(&path)?;
-            self.notice = "Macro saved.".into();
-        } else {
-            self.tape = Arc::new(Tape::open(&path, self.prefs.key(Binding::Stop))?);
-            self.prepare_playback();
-            self.notice = "Only play macros from people you trust.".into();
-        }
-        self.name = file_name(&path);
-        self.dirty = !save && import::format(&path).is_some();
-        Ok(())
+    fn output(&mut self) -> &platform::PadOutput {
+        self.playback_output
+            .get_or_insert_with(|| self.pads.output.clone().unwrap_or_default())
     }
 
     fn prepare_playback(&mut self) {
         // Wayland needs time to discover the virtual devices before the first event.
         // If access fails, Play retries and reports the error in the recorder.
-        self.playback_output = platform::PadOutput::prepare(self.tape.absolute_pointer()).ok();
+        let absolute = self.tape.absolute_pointer();
+        let _ = self.output().prepare(absolute);
     }
 
-    fn finish(&mut self) {
-        let session = self.session.take().unwrap();
+    fn start(&mut self, job: Job, sounds: bool) -> Task<Message> {
+        self.release_keys();
+        self.focus = None;
+        let (session, done) = Session::start(job, self.prefs.key(Binding::Stop), sounds);
+        self.session = Some(session);
+        done
+    }
+
+    fn resume_close(&mut self) -> Task<Message> {
+        if std::mem::take(&mut self.closing) {
+            self.handle(Message::Press(Control::Close))
+        } else {
+            Task::none()
+        }
+    }
+
+    fn finish(&mut self, result: std::result::Result<Outcome, String>) {
+        self.session = None;
         self.playing_pad = None;
         self.pads.reset();
         self.focus = None;
-        self.notice = match session.worker.join() {
-            Ok(Ok(Outcome::Clicked(1))) => "1 repeat completed.".into(),
-            Ok(Ok(Outcome::Clicked(count))) => format!("{count} repeats completed."),
-            Ok(Ok(Outcome::Recorded(tape, limited))) if !tape.events.is_empty() => {
+        self.notice = match result {
+            Ok(Outcome::Clicked(1)) => "1 repeat completed.".into(),
+            Ok(Outcome::Clicked(count)) => format!("{count} repeats completed."),
+            Ok(Outcome::Recorded(tape, limited)) if !tape.events.is_empty() => {
                 self.tape = Arc::new(tape);
                 self.prepare_playback();
                 self.dirty = true;
@@ -1019,16 +1025,12 @@ impl App {
                     )
                 }
             }
-            Ok(Ok(Outcome::Recorded(..))) => "No input recorded.".into(),
-            Ok(Ok(Outcome::Cancelled)) => "Stopped.".into(),
-            Ok(Ok(Outcome::Finished)) => "Playback finished.".into(),
-            Ok(Err(e)) => {
+            Ok(Outcome::Recorded(..)) => "No input recorded.".into(),
+            Ok(Outcome::Cancelled) => "Stopped.".into(),
+            Ok(Outcome::Finished) => "Playback finished.".into(),
+            Err(e) => {
                 self.error = true;
                 e
-            }
-            Err(_) => {
-                self.error = true;
-                "The session ended unexpectedly.".into()
             }
         };
     }
@@ -1042,7 +1044,9 @@ impl App {
                 Midi if pads.visible => {
                     if pads.connected() && !pads.bindings.is_empty() {
                         let absolute = pads.bindings.iter().any(|b| b.tape.absolute_pointer());
-                        pads.output = Some(platform::PadOutput::prepare(absolute)?);
+                        let output = self.playback_output.clone().unwrap_or_default();
+                        output.prepare(absolute)?;
+                        pads.output = Some(output);
                         self.notice = format!(
                             "MIDI active. Pads play immediately. {} stops.",
                             self.prefs.key(Binding::Stop)
@@ -1103,14 +1107,15 @@ impl App {
         })
     }
 
-    fn pad_hit(&mut self, hit: midi::Hit) {
-        if self.clicker_open
+    fn pad_hit(&mut self, hit: midi::Hit) -> Task<Message> {
+        if self.file_busy
+            || self.clicker_open
             || self.editor.is_some()
             || self.session.is_some()
             || self.confirm.is_some()
             || !self.pads.accepts(&hit)
         {
-            return;
+            return Task::none();
         }
         let pads = &mut self.pads;
         if pads.visible {
@@ -1126,21 +1131,19 @@ impl App {
                     format!("{} has no macro. Use Learn to assign one.", hit.pad)
                 };
             }
-            return;
+            return Task::none();
         }
         if !pads.select(hit.pad) {
-            return;
+            return Task::none();
         }
         let Some(output) = pads.output.clone() else {
-            return;
+            return Task::none();
         };
         let index = pads.selected;
         let tape = pads.bindings[index].tape.clone();
-        self.release_keys();
         self.playing_pad = Some(index);
-        self.focus = None;
         self.error = false;
-        self.session = Some(Session::start(
+        self.start(
             Job::Play {
                 tape,
                 speed: SPEEDS[self.speed],
@@ -1148,36 +1151,13 @@ impl App {
                 midi: true,
                 output: Some(output),
             },
-            self.prefs.key(Binding::Stop),
             false,
-        ));
-    }
-
-    fn pad_file(&mut self, save: bool) -> Result<()> {
-        let dialog = rfd::FileDialog::new().add_filter("TaskCraft MIDI set", &["taskpads"]);
-        if save {
-            if let Some(path) = dialog.set_file_name("Pads.taskpads").save_file() {
-                self.pads.save(&path)?;
-                self.pads.dirty = false;
-                self.notice = "MIDI set saved.".into();
-            }
-        } else if let Some(path) = dialog.pick_file() {
-            self.pads.load(&path)?;
-            self.notice = "Set loaded. Only connect if you trust these macros.".into();
-        }
-        Ok(())
+        )
     }
 
     fn view(&self) -> Element<'_, Message> {
         ui::view(self)
     }
-}
-
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .replace(char::is_control, " ")
 }
 
 #[cfg(test)]
@@ -1300,12 +1280,11 @@ mod tests {
             started: time::Instant::now(),
             recording: true,
             countdown: false,
-            worker: std::thread::spawn(|| Ok(Outcome::Finished)),
         });
         assert!(!app.can_update());
         app.session.as_mut().unwrap().recording = false;
         assert!(!app.can_update());
-        app.finish();
+        let _ = app.handle(Message::Finished(Arc::new(Ok(Outcome::Finished))));
         assert!(app.can_update());
         app.updates = updates::Status::Downloading;
         let id = app.check_id;
@@ -1314,6 +1293,28 @@ mod tests {
         let _ = app.handle(Message::Checked(id, updates::Status::InstallFailed));
         assert_eq!(app.updates, updates::Status::Off);
         assert!(!app.can_update());
+    }
+
+    #[test]
+    fn closing_during_recording_waits_for_unsaved_input() {
+        let mut app = App::new();
+        app.session = Some(Session {
+            progress: Default::default(),
+            started: time::Instant::now(),
+            recording: true,
+            countdown: false,
+        });
+        let _ = app.handle(Message::Press(Control::Close));
+        assert!(app.closing && app.session.as_ref().unwrap().progress.stop.load(Relaxed));
+        let mut tape = Tape::new();
+        tape.events.push((0, Action::Button(1, true)));
+        let result = Ok(Outcome::Recorded(tape, false));
+        let _ = app.handle(Message::Finished(Arc::new(result)));
+        assert!(app.session.is_none() && !app.closing && app.dirty);
+        assert_eq!(app.confirm, Some(Control::Close));
+        let _ = app.handle(Message::Press(Control::Cancel));
+        assert!(app.enabled(Control::Save));
+        assert_eq!(app.tape.events.len(), 1);
     }
 
     #[test]
@@ -1379,6 +1380,25 @@ mod tests {
         let _ = app.handle(Message::Press(Discard));
         assert!(!app.dirty && app.confirm.is_none());
         assert!(app.tape.events.is_empty());
+    }
+
+    #[test]
+    fn clearing_a_macro_keeps_output_ready_only_for_zero_delay_clicks() {
+        for delay in [0, 1] {
+            let mut app = App::new();
+            app.prefs.clicker.delay = delay;
+            app.playback_output = Some(Default::default());
+            Arc::make_mut(&mut app.tape)
+                .events
+                .push((0, Action::Button(1, true)));
+            let _ = app.handle(Message::Press(Control::Clear));
+            assert!(app.tape.events.is_empty());
+            assert_eq!(app.playback_output.is_some(), delay == 0);
+            app.clicker_open = true;
+            app.playback_output = Some(Default::default());
+            let _ = app.handle(Message::Press(Control::Clicker));
+            assert_eq!(app.playback_output.is_some(), delay == 0);
+        }
     }
 
     #[test]

@@ -33,6 +33,24 @@ fn arguments(args: &str) -> Result<&str> {
     Ok(value)
 }
 
+fn starts_with_ignore_ascii_case(value: &str, prefix: &str) -> bool {
+    value
+        .get(..prefix.len())
+        .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+}
+
+fn fields<'a, 'b>(
+    parts: impl Iterator<Item = &'a str>,
+    buffer: &'b mut [&'a str],
+) -> Option<&'b [&'a str]> {
+    let mut len = 0;
+    for part in parts {
+        *buffer.get_mut(len)? = part;
+        len += 1;
+    }
+    Some(&buffer[..len])
+}
+
 impl Builder {
     pub(super) fn script(&mut self, format: Format, data: &[u8]) -> Result<()> {
         let source = decode(data)?;
@@ -50,10 +68,7 @@ impl Builder {
             }
             let mut line = line;
             if matches!(format, Format::AutoHotkey) && !ended {
-                if line
-                    .to_ascii_lowercase()
-                    .starts_with("#requires autohotkey v2")
-                {
+                if starts_with_ignore_ascii_case(line, "#requires autohotkey v2") {
                     v2 = true;
                 }
                 if !hotkey
@@ -112,35 +127,44 @@ impl Builder {
                 _ => Err("Only screen coordinates are supported.".into()),
             };
         }
-        if v2 && cmd.to_ascii_lowercase().starts_with("send") && !args.starts_with('"') {
+        if v2 && starts_with_ignore_ascii_case(cmd, "send") && !args.starts_with('"') {
             return Err("Expected quoted text.".into());
         }
         let args = arguments(args)?;
-        match cmd.to_ascii_lowercase().as_str() {
-            "#requires" if args.to_ascii_lowercase().starts_with("autohotkey v") => Ok(()),
-            "sleep" => self.delay(args.parse()?),
-            "send" | "sendinput" | "sendevent" => self.send(args),
-            "sendtext" | "sendraw" => self.literal(args),
-            "mousemove" | "click" => {
-                let fields: Vec<_> = args
-                    .split([',', ' ', '\t'])
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                match fields.as_slice() {
-                    [x, y] | [x, y, "0"] if cmd.eq_ignore_ascii_case("mousemove") => {
-                        self.position(x.parse()?, y.parse()?)
-                    }
-                    _ if cmd.eq_ignore_ascii_case("mousemove") => {
-                        Err("Expected MouseMove X, Y.".into())
-                    }
-                    [x, y, rest @ ..] if x.parse::<i32>().is_ok() && y.parse::<i32>().is_ok() => {
-                        self.position(x.parse()?, y.parse()?)?;
-                        self.click(rest)
-                    }
-                    rest => self.click(rest),
-                }
+        if cmd.eq_ignore_ascii_case("sleep") {
+            return self.delay(args.parse()?);
+        }
+        if ["send", "sendinput", "sendevent"]
+            .iter()
+            .any(|s| cmd.eq_ignore_ascii_case(s))
+        {
+            return self.send(args);
+        }
+        if cmd.eq_ignore_ascii_case("sendtext") || cmd.eq_ignore_ascii_case("sendraw") {
+            return self.literal(args);
+        }
+        if cmd.eq_ignore_ascii_case("#requires")
+            && starts_with_ignore_ascii_case(args, "autohotkey v")
+        {
+            return Ok(());
+        }
+        let moving = cmd.eq_ignore_ascii_case("mousemove");
+        if !moving && !cmd.eq_ignore_ascii_case("click") {
+            return Err("Unsupported AutoHotkey command.".into());
+        }
+        let parts = args.split([',', ' ', '\t']).filter(|s| !s.is_empty());
+        let mut buffer = [""; 4];
+        match fields(parts, &mut buffer) {
+            Some([x, y] | [x, y, "0"]) if moving => self.position(x.parse()?, y.parse()?),
+            _ if moving => Err("Expected MouseMove X, Y.".into()),
+            Some([x, y, rest @ ..])
+                if let (Ok(x), Ok(y)) = (x.parse::<i32>(), y.parse::<i32>()) =>
+            {
+                self.position(x, y)?;
+                self.click(rest)
             }
-            _ => Err("Unsupported AutoHotkey command.".into()),
+            Some(options) => self.click(options),
+            None => Err("Invalid click options.".into()),
         }
     }
 
@@ -158,12 +182,7 @@ impl Builder {
                 n => count = n.parse::<u32>()?,
             }
         }
-        self.check_pairs(count)?;
-        for _ in 0..count {
-            self.emit(Action::Button(button, true))?;
-            self.emit(Action::Button(button, false))?;
-        }
-        Ok(())
+        self.repeat_pair(count, |down| Action::Button(button, down))
     }
 
     fn literal(&mut self, value: &str) -> Result<()> {
@@ -172,8 +191,7 @@ impl Builder {
             if shift {
                 self.key(160, true)?;
             }
-            self.key(key, true)?;
-            self.key(key, false)?;
+            self.keypress(key, 1)?;
             if shift {
                 self.key(160, false)?;
             }
@@ -208,7 +226,7 @@ impl Builder {
                 chars = rest.chars();
                 let mut parts = body.split_ascii_whitespace();
                 let name = parts.next().ok_or("Missing key.")?;
-                let mode = parts.next().unwrap_or("1").to_ascii_lowercase();
+                let mode = parts.next().unwrap_or("1");
                 if parts.next().is_some() {
                     return Err("Invalid key options.".into());
                 }
@@ -219,16 +237,11 @@ impl Builder {
                     self.send_char(char::from(name.as_bytes()[0]), &mut modifiers)?;
                 } else {
                     let key = named(name)?;
-                    match mode.as_str() {
-                        "down" | "up" => self.key(key, mode == "down")?,
-                        n => {
-                            let count = n.parse::<u32>()?;
-                            self.check_pairs(count)?;
-                            for _ in 0..count {
-                                self.key(key, true)?;
-                                self.key(key, false)?;
-                            }
-                        }
+                    let down = mode.eq_ignore_ascii_case("down");
+                    if down || mode.eq_ignore_ascii_case("up") {
+                        self.key(key, down)?;
+                    } else {
+                        self.keypress(key, mode.parse()?)?;
                     }
                 }
             } else if c == '}' {
@@ -252,29 +265,30 @@ impl Builder {
             self.key(160, true)?;
             modifiers.push(160);
         }
-        self.key(key, true)?;
-        self.key(key, false)
+        self.keypress(key, 1)
     }
 
     fn jitbit(&mut self, line: &str) -> Result<()> {
         let (cmd, body) = line.split_once(" : ").ok_or("Invalid Jitbit macro.")?;
-        let fields: Vec<_> = body.split(" : ").collect();
-        match (cmd.to_ascii_uppercase().as_str(), fields.as_slice()) {
-            ("DELAY", [ms]) => self.delay(ms.parse()?),
-            ("TYPE TEXT", _) if !body.contains("{#") => self.literal(body),
-            ("KEYBOARD", [name, mode]) => {
+        if cmd.eq_ignore_ascii_case("type text") && !body.contains("{#") {
+            return self.literal(body);
+        }
+        let mut buffer = [""; 6];
+        match fields(body.split(" : "), &mut buffer) {
+            Some([ms]) if cmd.eq_ignore_ascii_case("delay") => self.delay(ms.parse()?),
+            Some([name, mode]) if cmd.eq_ignore_ascii_case("keyboard") => {
                 let key = named(name)?;
-                match mode.to_ascii_lowercase().as_str() {
-                    "keydown" => self.key(key, true),
-                    "keyup" => self.key(key, false),
-                    "keypress" => {
-                        self.key(key, true)?;
-                        self.key(key, false)
-                    }
-                    _ => Err("Unsupported Jitbit key action.".into()),
+                if mode.eq_ignore_ascii_case("keydown") {
+                    self.key(key, true)
+                } else if mode.eq_ignore_ascii_case("keyup") {
+                    self.key(key, false)
+                } else if mode.eq_ignore_ascii_case("keypress") {
+                    self.keypress(key, 1)
+                } else {
+                    Err("Unsupported Jitbit key action.".into())
                 }
             }
-            ("MOUSE", [x, y, event, "0", current, "0"]) => {
+            Some([x, y, event, "0", current, "0"]) if cmd.eq_ignore_ascii_case("mouse") => {
                 match *current {
                     "0" => self.position(x.parse()?, y.parse()?)?,
                     "1" => (),

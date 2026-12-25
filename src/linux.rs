@@ -37,15 +37,14 @@ impl GlobalKey {
     }
 }
 
-#[derive(Clone)]
-pub struct PadOutput(Option<wayland::SharedOutput>);
+#[derive(Clone, Default)]
+pub struct PadOutput(wayland::SharedOutput);
 impl PadOutput {
-    pub fn prepare(absolute: bool) -> Result<Self> {
-        Ok(Self(
-            is_wayland()
-                .then(|| wayland::Output::shared(absolute))
-                .transpose()?,
-        ))
+    pub fn prepare(&self, absolute: bool) -> Result<()> {
+        if is_wayland() {
+            self.0.ensure(absolute)?;
+        }
+        Ok(())
     }
 }
 
@@ -64,7 +63,7 @@ impl Device {
         if is_wayland() {
             Ok(Self::Wayland(Box::new(wayland::Device::open(
                 recording,
-                pads.and_then(|p| p.0.clone()),
+                pads.map(|p| p.0.clone()),
                 absolute,
                 stop,
             )?)))

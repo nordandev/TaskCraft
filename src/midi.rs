@@ -4,10 +4,10 @@ use crate::{
     platform::PadOutput,
     tape::{self, Tape},
 };
-use iced::futures::channel::{mpsc, oneshot};
+use iced::futures::channel::mpsc;
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiInputPort};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, future::Future, path::Path, sync::Arc, thread, time::Instant};
+use std::{collections::HashSet, future::Future, path::Path, sync::Arc, time::Instant};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Pad {
@@ -25,7 +25,8 @@ impl std::fmt::Display for Pad {
 
 #[derive(Default)]
 struct Decoder {
-    held: HashSet<Pad>,
+    // One bit per note or controller on each MIDI channel.
+    held: [[u128; 16]; 2],
 }
 
 impl Decoder {
@@ -42,11 +43,15 @@ impl Decoder {
             cc: kind == 11,
             number,
         };
+        let held = &mut self.held[usize::from(pad.cc)][usize::from(status & 15)];
+        let bit = 1u128 << number;
         if kind == 8 || value == 0 {
-            self.held.remove(&pad);
+            *held &= !bit;
             return None;
         }
-        self.held.insert(pad).then_some(pad)
+        let first = *held & bit == 0;
+        *held |= bit;
+        first.then_some(pad)
     }
 }
 
@@ -85,7 +90,7 @@ fn list_inputs() -> std::result::Result<Vec<(String, MidiInputPort)>, String> {
         .collect())
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Binding {
     pub pad: Pad,
@@ -126,14 +131,7 @@ impl Pads {
         self.scanning = true;
         self.scan_id = self.scan_id.wrapping_add(1);
         let id = self.scan_id;
-        let (tx, rx) = oneshot::channel();
-        // If the thread cannot start or panics, the sender is dropped and the
-        // scan reports an error.
-        let _ = thread::Builder::new()
-            .name("midi-scan".into())
-            .spawn(move || {
-                let _ = tx.send(list_inputs());
-            });
+        let rx = crate::background(list_inputs);
         async move {
             let result = rx.await.unwrap_or_else(|_| Err(SCAN_FAILED.to_string()));
             Scan { id, result }
@@ -243,24 +241,27 @@ impl Pads {
         self.reset();
     }
 
-    pub fn save(&self, path: &Path) -> Result<()> {
-        validate(&self.bindings)?;
-        tape::save_json(path, &(1u8, &self.bindings))
-    }
-
-    pub fn load(&mut self, path: &Path) -> Result<()> {
-        let (version, bindings): (u8, Vec<Binding>) = tape::load_json(path, tape::FILE_LIMIT)?;
-        if version != 1 {
-            return Err("Unknown pad set format.".into());
-        }
-        validate(&bindings)?;
+    pub fn replace(&mut self, bindings: Vec<Binding>) {
         self.disconnect();
         self.bindings = bindings;
         self.selected = 0;
         self.removed = None;
         self.dirty = false;
-        Ok(())
     }
+}
+
+pub fn save(path: &Path, bindings: &[Binding]) -> Result<()> {
+    validate(bindings)?;
+    tape::save_json(path, &(1u8, bindings))
+}
+
+pub fn load(path: &Path) -> Result<Vec<Binding>> {
+    let (version, bindings): (u8, Vec<Binding>) = tape::load_json(path, tape::FILE_LIMIT)?;
+    if version != 1 {
+        return Err("Unknown pad set format.".into());
+    }
+    validate(&bindings)?;
+    Ok(bindings)
 }
 
 fn validate(bindings: &[Binding]) -> Result<()> {
@@ -316,6 +317,22 @@ mod tests {
     }
 
     #[test]
+    fn notes_and_controls_have_independent_state_on_all_channels() {
+        let mut d = Decoder::default();
+        for channel in 0..16 {
+            for (kind, number) in [(0x90, 0), (0x90, 119), (0x90, 127), (0xb0, 119)] {
+                let event = [kind | channel, number, 64];
+                assert!(d.press(&event).is_some());
+                assert!(d.press(&event).is_none());
+            }
+        }
+        assert!(d.press(&[0x8f, 119, 1]).is_none());
+        assert!(d.press(&[0x9f, 119, 1]).is_some());
+        assert!(d.press(&[0xbf, 119, 1]).is_none());
+        assert!(d.press(&[0x90, 119, 1]).is_none());
+    }
+
+    #[test]
     fn bank_roundtrip_replace_and_reject_bad_data() {
         let mut p = Pads::default();
         let mut t = Tape::new();
@@ -335,9 +352,9 @@ mod tests {
         p.assign(b.clone()).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("bank.taskpads");
-        p.save(&path).unwrap();
+        save(&path, &p.bindings).unwrap();
         p.remove();
-        p.load(&path).unwrap();
+        p.replace(load(&path).unwrap());
         assert!(p.select(b.pad));
         assert_eq!(p.bindings[p.selected].name, "Two");
         b.name = "Three".into();
@@ -345,7 +362,7 @@ mod tests {
         assert_eq!(p.bindings.len(), 2);
         assert_eq!(p.removed.as_ref().unwrap().name, "Two");
         tape::save_json(&path, &(1, [b.clone(), b])).unwrap();
-        assert!(p.load(&path).is_err());
+        assert!(load(&path).is_err());
         assert_eq!(p.bindings[1].name, "Three");
     }
 }

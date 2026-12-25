@@ -1,6 +1,19 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 1.1.0 - 2026-12-25
+
+- Recording, playback, Auto clicker and MIDI pad sessions update the window as soon as they finish.
+- Stop works during the short pause between repeated playback passes.
+- File dialogs and disk reads or writes for macros and MIDI sets run in the background. TaskCraft shows status and disables other controls until the operation ends, and keeps the window open with your unsaved recording if a save fails.
+- The recorder timeline reuses its bars until the macro changes, and the MIDI panel skips building the recorder view.
+- AutoHotkey and Jitbit imports make fewer temporary memory allocations when reading commands and repeated actions.
+- On Wayland, TaskCraft skips unrelated input devices when setting up shortcuts and does not wait in the UI for previous shortcut listeners to close. Playback, Auto clicker and MIDI pads reuse the virtual keyboard and mouse when possible.
+- On X11, consecutive pointer moves in one read share a single position check and keep their order relative to keys and mouse buttons.
+- On Windows, uninstalling removes the empty install folder even when TaskCraft stays open with an unsaved recording.
+
+See the [1.1.0 release notes](docs/RELEASE-NOTES-1.1.0.md) for details.
+
 ## 1.0.0 - 2026-12-21
 
 - Press F6 to repeat a mouse button or a key. Auto clicker runs at 1 to 100 repeats per second. Double sends two presses per repeat. You can set a repeat count, choose a start delay or run until you press F6 or F10.

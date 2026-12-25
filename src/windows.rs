@@ -16,11 +16,11 @@ use windows_sys::Win32::{
     },
 };
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct PadOutput;
 impl PadOutput {
-    pub fn prepare(_absolute: bool) -> Result<Self> {
-        Ok(Self)
+    pub fn prepare(&self, _absolute: bool) -> Result<()> {
+        Ok(())
     }
 }
 

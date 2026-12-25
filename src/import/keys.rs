@@ -3,6 +3,19 @@ use super::{Action, Builder, Result};
 
 impl Builder {
     pub(super) fn key(&mut self, vk: u8, down: bool) -> Result<()> {
+        let (code, extended) = self.key_code(vk)?;
+        self.emit(Action::Key(code, extended, down))
+    }
+
+    pub(super) fn keypress(&mut self, vk: u8, count: u32) -> Result<()> {
+        if count == 0 {
+            return Ok(());
+        }
+        let (code, extended) = self.key_code(vk)?;
+        self.repeat_pair(count, |down| Action::Key(code, extended, down))
+    }
+
+    fn key_code(&self, vk: u8) -> Result<(u8, bool)> {
         if vk == self.stop.vk && self.stop.mods == 0 {
             return Err(format!("{} is reserved for Stop.", self.stop).into());
         }
@@ -12,16 +25,12 @@ impl Builder {
                 return Err("Invalid virtual key.".into());
             }
             let extended = matches!(vk,0x21..=0x28|0x2c..=0x2e|0x5b..=0x5d|0x6f|0x90|0xa3|0xa5);
-            self.emit(Action::Key(vk, extended, down))
+            Ok((vk, extended))
         }
         #[cfg(target_os = "linux")]
         {
             let code = evdev(vk).ok_or("Unsupported keyboard key.")?;
-            self.emit(Action::Key(
-                if self.wayland { code } else { code + 8 },
-                false,
-                down,
-            ))
+            Ok((if self.wayland { code } else { code + 8 }, false))
         }
     }
 }

@@ -10,6 +10,7 @@ use iced::{
         widget::Tree,
     },
 };
+use std::path::Path;
 
 #[test]
 fn compact_layout_fits_both_themes() {
@@ -75,7 +76,6 @@ fn compact_layout_fits_both_themes() {
                 started: time::Instant::now(),
                 recording: false,
                 countdown: false,
-                worker: std::thread::spawn(|| Ok(Outcome::Finished)),
             });
         }
         if name == "midi" {

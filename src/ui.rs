@@ -1,9 +1,11 @@
 // Made by Nordan
+mod timeline;
+
 use super::*;
 use iced::{
     Alignment::Center,
     Border, Color, Fill, Font, Length, color,
-    widget::{Space, button, column, container, image, row, text, tooltip},
+    widget::{Column, Space, button, column, container, image, row, text, tooltip},
 };
 
 pub const MONO: Font = Font::with_name("JetBrainsMono Nerd Font");
@@ -79,36 +81,32 @@ impl App {
         &self,
         c: Control,
         label: &'a str,
-        hint: &str,
+        hint: impl text::IntoFragment<'a>,
         width: impl Into<Length>,
     ) -> Element<'a, Message> {
-        let colors = self.palette();
-        let enabled = self.enabled(c);
-        let primary = matches!(c, Control::Record | Control::Stop | Control::Click);
+        let hint = hint.into_fragment();
         if hint.len() > 7 {
-            let item = column![
-                text(label).font(BOLD).size(13),
-                text(hint.to_owned()).size(11)
-            ]
-            .align_x(Center);
+            let item =
+                column![text(label).font(BOLD).size(13), text(hint).size(11)].align_x(Center);
             return self.action_button(c, item.into(), width, true);
         }
         let mut content = row![text(label).font(BOLD).size(14)].align_y(Center);
-        if !hint.is_empty() {
-            content = content.push(Space::new().width(Fill)).push(
-                text(hint.to_owned())
-                    .size(12)
-                    .font(MONO)
-                    .color(if !enabled {
-                        colors.muted
-                    } else if primary {
-                        Color::WHITE
-                    } else {
-                        colors.dim
-                    }),
-            );
+        let transport = !hint.is_empty();
+        if transport {
+            let colors = self.palette();
+            let primary = matches!(c, Control::Record | Control::Stop | Control::Click);
+            let color = if !self.enabled(c) {
+                colors.muted
+            } else if primary {
+                Color::WHITE
+            } else {
+                colors.dim
+            };
+            content = content
+                .push(Space::new().width(Fill))
+                .push(text(hint).size(12).font(MONO).color(color));
         }
-        self.action_button(c, content.into(), width, !hint.is_empty())
+        self.action_button(c, content.into(), width, transport)
     }
 
     fn icon_button<'a>(
@@ -236,9 +234,6 @@ pub fn view(app: &App) -> Element<'_, Message> {
     if app.clicker_open && app.confirm.is_none() {
         return clicker_panel(app, toolbar);
     }
-    let record = app.prefs.key(Binding::Record).to_string();
-    let play = app.prefs.key(Binding::Play).to_string();
-    let stop = app.prefs.key(Binding::Stop).to_string();
     let header = row![
         image(&app.icons.logo).width(32).height(32),
         text("TaskCraft").font(BOLD).size(19),
@@ -284,26 +279,54 @@ pub fn view(app: &App) -> Element<'_, Message> {
     .spacing(6)
     .align_y(Center);
 
+    let body = column![header].spacing(10);
+    let body = if app.pads.visible && app.confirm.is_none() {
+        body.push(pad_panel(app))
+    } else {
+        recorder(app, body)
+    };
+    container(body)
+        .padding(16)
+        .width(Fill)
+        .height(Fill)
+        .style(move |_| container::Style {
+            background: Some(colors.base.into()),
+            text_color: Some(colors.ink),
+            ..Default::default()
+        })
+        .into()
+}
+
+fn recorder_notice(app: &App) -> (String, bool) {
+    if !app.error && !app.file_busy {
+        let busy = [Binding::Record, Binding::Play, Binding::Clicker]
+            .into_iter()
+            .filter(|&b| matches!(app.keys[b as usize], Some(Err(()))))
+            .map(|b| app.prefs.key(b).to_string())
+            .collect::<Vec<_>>();
+        if !busy.is_empty() {
+            return (
+                format!(
+                    "Global shortcut unavailable ({}). Change it in Settings.",
+                    busy.join(", ")
+                ),
+                true,
+            );
+        }
+    }
+    (short(&app.notice, 94), app.error)
+}
+
+fn recorder<'a>(app: &'a App, body: Column<'a, Message>) -> Column<'a, Message> {
+    use Control::*;
+    let colors = app.palette();
+    let stop = app.prefs.key(Binding::Stop);
     let pad = app.playing_pad.and_then(|i| app.pads.bindings.get(i));
     let tape = pad.map_or(&app.tape, |b| &b.tape);
-    let mut label = short(&app.name, 24);
     let mut ms = tape.duration_ms;
     let mut count = tape.events.len();
-    let busy = [Binding::Record, Binding::Play, Binding::Clicker]
-        .into_iter()
-        .filter(|&b| matches!(app.keys[b as usize], Some(Err(()))))
-        .map(|b| app.prefs.key(b).to_string())
-        .collect::<Vec<_>>();
-    let mut hint = if !busy.is_empty() && !app.error {
-        format!(
-            "Global shortcut unavailable ({}). Change it in Settings.",
-            busy.join(", ")
-        )
-    } else {
-        short(&app.notice, 94)
-    };
     let mut fraction = 0.0;
-    if let Some(s) = &app.session {
+    let (label, hint, warning) = if let Some(s) = &app.session {
         let p = &s.progress;
         ms = p.elapsed.load(Relaxed);
         if s.recording {
@@ -311,61 +334,46 @@ pub fn view(app: &App) -> Element<'_, Message> {
         }
         if !p.ready.load(Relaxed) && s.countdown {
             let time = 3u64.saturating_sub(s.started.elapsed().as_secs()).max(1);
-            label = format!("Recording in {time}…");
-            hint = format!("Switch to the target window. Press {stop} to cancel.");
+            (
+                format!("Recording in {time}…"),
+                format!("Switch to the target window. Press {stop} to cancel."),
+                false,
+            )
         } else if s.recording {
-            label = "Recording".into();
-            hint = format!("Press {stop} to stop. Avoid typing passwords.");
+            (
+                "Recording".into(),
+                format!("Press {stop} to stop. Avoid typing passwords."),
+                false,
+            )
         } else {
-            label = pad.map_or_else(
+            let label = pad.map_or_else(
                 || format!("Playing  /  Pass {}", p.pass.load(Relaxed)),
                 |b| format!("MIDI  {}", b.pad),
             );
-            hint = format!("Press {stop} to stop playback in any window.");
             fraction = ms as f32 / tape.duration_ms.max(1) as f32;
+            (
+                label,
+                format!("Press {stop} to stop playback in any window."),
+                false,
+            )
         }
-    }
+    } else {
+        let (hint, warning) = recorder_notice(app);
+        (short(&app.name, 24), hint, warning)
+    };
     let timer = format!(
         "{:02}:{:02}.{:01}",
         ms / 60000,
         (ms / 1000) % 60,
         (ms / 100) % 10
     );
-    let mut timeline = iced::widget::Row::new()
-        .spacing(3)
-        .height(16)
-        .align_y(Center);
-    let mut previous = 0;
-    for i in 0..76 {
-        let active = (i as f32) < fraction * 76.0;
-        let h = if tape.events.is_empty() || app.session.as_ref().is_some_and(|s| s.recording) {
-            if i % 5 == 0 { 10 } else { 5 }
-        } else {
-            let end = (i + 1) * (u64::from(tape.duration_ms) + 1);
-            let next = tape.events.partition_point(|(ms, _)| u64::from(*ms) * 76 < end);
-            let amount = next - previous;
-            previous = next;
-            if amount == 0 {
-                4
-            } else {
-                8 + (amount.ilog2() * 2).min(8)
-            }
-        };
-        let tint = if active {
-            colors.focus
-        } else if h > 5 && count > 0 {
-            colors.event
-        } else {
-            colors.tick
-        };
-        timeline = timeline.push(container(Space::new()).width(Fill).height(h as f32).style(
-            move |_| container::Style {
-                background: Some(tint.into()),
-                border: Border::default().rounded(2),
-                ..Default::default()
-            },
-        ));
-    }
+    let recording = app.session.as_ref().is_some_and(|s| s.recording);
+    let timeline = Element::new(timeline::Timeline {
+        tape: (!recording && !tape.events.is_empty()).then_some(tape),
+        has_events: count > 0,
+        fraction,
+        colors,
+    });
     let display = container(
         column![
             row![
@@ -399,33 +407,9 @@ pub fn view(app: &App) -> Element<'_, Message> {
         },
         ..Default::default()
     });
-    let transport = row![
-        app.control(Record, "Record", &record, Fill),
-        app.control(Play, "Play", &play, Fill),
-        app.control(Stop, "Stop", &stop, Fill),
-    ]
-    .spacing(8);
-    let repeats = REPEATS[app.repeats];
-    let settings = row![
-        app.stepper("Speed", format!("{}%", SPEEDS[app.speed]), Slower, Faster),
-        app.stepper(
-            "Repeat",
-            if repeats == 0 {
-                "Loop".into()
-            } else {
-                format!("{repeats}×")
-            },
-            Fewer,
-            More
-        ),
-    ]
-    .spacing(28);
-    let mut body = column![header].spacing(10);
-    if !app.pads.visible || app.confirm.is_some() {
-        body = body.push(display);
-    }
+    let body = body.push(display);
     if app.confirm.is_some() {
-        body = body
+        return body
             .push(
                 text(
                     if app.pads.dirty && (app.pads.visible || app.confirm == Some(Close)) {
@@ -444,28 +428,36 @@ pub fn view(app: &App) -> Element<'_, Message> {
                 ]
                 .spacing(8),
             );
-    } else if app.pads.visible {
-        body = body.push(pad_panel(app));
-    } else {
-        body = body.push(transport).push(settings);
-        if !hint.is_empty() {
-            body = body.push(text(hint).size(12).color(if app.error || !busy.is_empty() {
-                colors.error
-            } else {
-                colors.dim
-            }));
-        }
     }
-    container(body)
-        .padding(16)
-        .width(Fill)
-        .height(Fill)
-        .style(move |_| container::Style {
-            background: Some(colors.base.into()),
-            text_color: Some(colors.ink),
-            ..Default::default()
-        })
-        .into()
+    let record = app.prefs.key(Binding::Record).to_string();
+    let play = app.prefs.key(Binding::Play).to_string();
+    let transport = row![
+        app.control(Record, "Record", record, Fill),
+        app.control(Play, "Play", play, Fill),
+        app.control(Stop, "Stop", stop.to_string(), Fill),
+    ]
+    .spacing(8);
+    let repeats = REPEATS[app.repeats];
+    let settings = row![
+        app.stepper("Speed", format!("{}%", SPEEDS[app.speed]), Slower, Faster),
+        app.stepper(
+            "Repeat",
+            if repeats == 0 {
+                "Loop".into()
+            } else {
+                format!("{repeats}×")
+            },
+            Fewer,
+            More
+        ),
+    ]
+    .spacing(28);
+    let mut body = body.push(transport).push(settings);
+    if !hint.is_empty() {
+        let color = if warning { colors.error } else { colors.dim };
+        body = body.push(text(hint).size(12).color(color));
+    }
+    body
 }
 
 fn clicker_panel<'a>(app: &'a App, toolbar: &icons::Toolbar) -> Element<'a, Message> {
@@ -534,7 +526,7 @@ fn clicker_panel<'a>(app: &'a App, toolbar: &icons::Toolbar) -> Element<'a, Mess
             } else {
                 format!("Press {trigger} or {stop} to stop.")
             }).size(13).color(c.dim),
-            app.control(Stop, "Stop", &stop, 138),
+            app.control(Stop, "Stop", stop, 138),
         ].spacing(12).into());
     }
     let focused = app.tab_navigation && app.focus == Some(ClickRate);
@@ -585,7 +577,7 @@ fn clicker_panel<'a>(app: &'a App, toolbar: &icons::Toolbar) -> Element<'a, Mess
             ].width(Fill).align_y(Center),
         ].spacing(24),
         container(text(hint).size(12).color(if busy || app.error { c.error } else { c.dim })).center_y(Fill),
-        app.control(Click, "Start", &trigger, Fill),
+        app.control(Click, "Start", trigger, Fill),
     ].spacing(10).into())
 }
 
@@ -963,4 +955,15 @@ fn pad_panel(app: &App) -> Element<'_, Message> {
     ]
     .spacing(12)
     .into()
+}
+
+#[test]
+fn file_status_precedes_unavailable_shortcuts() {
+    let mut app = App::new();
+    app.keys[Binding::Record as usize] = Some(Err(()));
+    app.notice = "Opening macro…".into();
+    app.file_busy = true;
+    assert_eq!(recorder_notice(&app), (app.notice.clone(), false));
+    app.file_busy = false;
+    assert!(recorder_notice(&app).1);
 }

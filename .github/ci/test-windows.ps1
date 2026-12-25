@@ -11,7 +11,15 @@ if (!$vm -and !($env:GITHUB_ACTIONS -eq 'true' -and $env:NORDAN_RUNNER -eq 'gith
     throw 'Run installer tests in WCTest or on a GitHub-hosted runner.'
 }
 if ($Interactive -and !$vm) { throw 'Interactive updates require WCTest.' }
-if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ne $Architecture) {
+$native = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+if ($null -eq $native) {
+    # Windows PowerShell 5.1 can expose RuntimeInformation without OSArchitecture.
+    $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+    if ($cpu.AddressWidth -eq 64) {
+        $native = switch ($cpu.Architecture) { 9 { 'x64' } 12 { 'arm64' } }
+    }
+}
+if ([string]$native -ne $Architecture) {
     throw "Expected a native $Architecture runner."
 }
 
@@ -27,6 +35,18 @@ function Invoke-Package([string] $Path, [string] $Operation) {
     if ($process.ExitCode) { throw "$Operation failed for $Path ($($process.ExitCode))." }
 }
 
+function Wait-TaskCraftWindow {
+    $deadline = (Get-Date).AddSeconds(90)
+    do {
+        Start-Sleep -Milliseconds 300
+        $window = Get-Process TaskCraft -ErrorAction SilentlyContinue | Where-Object {
+            $_.Path -eq $exe -and $_.MainWindowTitle -eq 'TaskCraft' -and $_.Responding
+        }
+    } until ($window -or (Get-Date) -gt $deadline)
+    if (!$window) { throw 'TaskCraft did not open a responsive recorder window.' }
+    return $window
+}
+
 function Assert-Installed([string] $Expected, [string] $Portable) {
     if ((Get-Item $exe).VersionInfo.ProductVersion -ne $Expected) { throw "Expected $Expected." }
     if ((Get-FileHash $exe).Hash -ne (Get-FileHash $Portable).Hash) { throw 'Installed binary mismatch.' }
@@ -37,13 +57,14 @@ function Assert-Installed([string] $Expected, [string] $Portable) {
     }
 }
 
-$exe = "$env:ProgramFiles\TaskCraft\TaskCraft.exe"
+$installDir = "$env:ProgramFiles\TaskCraft"
+$exe = "$installDir\TaskCraft.exe"
 $shortcut = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\TaskCraft.lnk"
 $key = 'HKLM:\Software\Nordan.TaskCraft'
 $settings = "$env:LOCALAPPDATA\dev.nordan.TaskCraft.json"
 $old = "$PWD\previous\TaskCraft-$Previous-$Architecture"
 $new = "$PWD\dist\TaskCraft-$Version-$Architecture"
-foreach ($path in $exe,$shortcut,$settings,$key) {
+foreach ($path in $installDir,$shortcut,$settings,$key) {
     if (Test-Path -LiteralPath $path) { throw "Expected a clean runner, found $path." }
 }
 $work = New-Item -ItemType Directory -Path "$env:TEMP\TaskCraft $([guid]::NewGuid())"
@@ -73,14 +94,8 @@ foreach ($suffix in '.msi','-setup.exe') {
         $env:TC_PROCESS = 2147483640
         $env:TC_APP = $exe
         & .\src\updates\install.ps1
+        $app = Wait-TaskCraftWindow
         $deadline = (Get-Date).AddSeconds(90)
-        do {
-            Start-Sleep -Milliseconds 300
-            $app = Get-Process TaskCraft -ErrorAction SilentlyContinue | Where-Object {
-                $_.Path -eq $exe -and $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.Responding
-            }
-        } until ($app -or (Get-Date) -gt $deadline)
-        if (!$app) { throw 'TaskCraft did not restart after the update.' }
         # The window can appear before Iced starts processing close requests.
         do {
             $app.Refresh()
@@ -95,9 +110,22 @@ foreach ($suffix in '.msi','-setup.exe') {
     foreach ($file in $files) {
         if ((Get-FileHash $file.Path).Hash -ne $file.Hash) { throw "Upgrade changed $($file.Path)." }
     }
-    Invoke-Package "$new$suffix" uninstall
-    foreach ($path in $exe,$shortcut,$settings,$key) {
-        if (Test-Path -LiteralPath $path) { throw "Uninstall left $path." }
+    if ($Interactive) {
+        # Reproduce the Start shortcut's working directory during removal.
+        Start-Process -FilePath $exe -WorkingDirectory $installDir
+        $app = Wait-TaskCraftWindow
+    }
+    try {
+        Invoke-Package "$new$suffix" uninstall
+        foreach ($path in $installDir,$shortcut,$settings,$key) {
+            if (Test-Path -LiteralPath $path) { throw "Uninstall left $path." }
+        }
+    } finally {
+        if ($Interactive -and !$app.HasExited) {
+            $app.Refresh()
+            [void]$app.CloseMainWindow()
+            if (!$app.WaitForExit(10000)) { throw 'TaskCraft did not close after uninstall.' }
+        }
     }
     foreach ($file in $files) {
         if ((Get-FileHash $file.Path).Hash -ne $file.Hash) { throw "Uninstall changed $($file.Path)." }

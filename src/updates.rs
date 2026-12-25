@@ -1,7 +1,7 @@
 // Made by Nordan
 use crate::{Message, Result};
 use aws_lc_rs::digest;
-use iced::{Task, futures::channel::oneshot};
+use iced::Task;
 use semver::Version;
 use std::{sync::Arc, time::Duration};
 
@@ -48,22 +48,18 @@ impl Package {
     }
 }
 
-fn background(id: u64, work: impl FnOnce() -> Status + Send + 'static) -> Task<Message> {
-    let (tx, rx) = oneshot::channel();
-    let _ = std::thread::Builder::new().spawn(move || {
-        let _ = tx.send(work());
-    });
-    Task::perform(rx, move |result| {
+fn check_task(id: u64, work: impl FnOnce() -> Status + Send + 'static) -> Task<Message> {
+    Task::perform(crate::background(work), move |result| {
         Message::Checked(id, result.unwrap_or(Status::Failed))
     })
 }
 
 pub fn check(id: u64) -> Task<Message> {
-    background(id, || fetch().unwrap_or(Status::Failed))
+    check_task(id, || fetch().unwrap_or(Status::Failed))
 }
 
 pub fn download(id: u64, asset: Asset) -> Task<Message> {
-    background(id, move || match prepare(&asset) {
+    check_task(id, move || match prepare(&asset) {
         Ok(package) => Status::Ready(Arc::new(package)),
         Err(_) => Status::InstallFailed,
     })

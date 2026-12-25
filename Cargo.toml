@@ -1,7 +1,7 @@
 # Made by Nordan
 [package]
 name = "taskcraft"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 authors = ["Nordan"]
 license = "MIT"
@@ -11,7 +11,7 @@ repository = "https://github.com/nordandev/TaskCraft"
 [dependencies]
 aws-lc-rs = { version = "1", default-features = false, features = ["non-fips"] }
 midir = "0.11"
-iced = { version = "0.14", default-features = false, features = ["tiny-skia", "tokio", "crisp", "image-without-codecs"] }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "tokio", "crisp", "image-without-codecs", "advanced"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
@@ -45,9 +45,6 @@ windows-sys = { version = "0.61", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 
-[dev-dependencies]
-iced = { version = "0.14", default-features = false, features = ["advanced"] }
-
 [build-dependencies]
 resvg = { version = "0.45", default-features = false }
 winresource = "0.1"
@@ -57,6 +54,10 @@ opt-level = "s"
 lto = "thin"
 strip = true
 overflow-checks = true
+
+# Optimize the event loop and file handling for speed. Keep dependencies small.
+[profile.release.package.taskcraft]
+opt-level = 3
 
 [profile.dev]
 debug = 0

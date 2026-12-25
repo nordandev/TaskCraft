@@ -11,6 +11,8 @@
     <Property Id="ARPPRODUCTICON" Value="TaskCraft.ico" />
     <Property Id="ARPURLINFOABOUT" Value="$(var.ProjectUrl)" />
     <Property Id="ARPNOREPAIR" Value="1" />
+    <!-- Restart Manager can interrupt saving an open recording during removal. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
     <Property Id="TCLAUNCH" Secure="yes" />
     <Property Id="TCUILEVEL" Secure="yes" />

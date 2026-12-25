@@ -1,6 +1,18 @@
 <!-- Made by Nordan -->
 # TaskCraft release checklist
 
+## 1.1.0
+
+On Windows x64, all 63 tests passed in debug and release builds, including the TinyTask import fixture. Clippy passed for Windows x64, Windows ARM64 and Linux x86_64.
+
+On Windows 11 build 26300 in Hyper-V (WCTest), the local x64 Portable build passed its preferences cleanup test. The local x64 MSI and Setup packages passed 1.0.0 to 1.1.0 upgrades in silent mode and with the app's update script, which also verified the restart. In the interactive run, the script relaunched TaskCraft with the install folder as its working directory, ran uninstall while the window was open, and verified that `Program Files\TaskCraft` was removed and the test window closed. Installed executables matched the portable build. Upgrades preserved preferences and kept the Start menu shortcut. Removal cleared preferences and kept saved macros and MIDI sets. Recording and playback worked in another window, including AltGr, F10 delay cancellation, and AutoHotkey and Jitbit imports.
+
+In separate manual tests with an unsaved recording open during silent MSI removal and Installed apps Setup removal, `Program Files\TaskCraft` was removed while TaskCraft stayed open. Both runs saved the recording with Ctrl+S (8 events for MSI and 12 for Setup, including AltGr) and closed with Alt+F4.
+
+On Arch Linux Live x86_64 in ArchTest, all 69 tests passed under X11 (Xvfb). Under Hyprland (Wayland), 68 passed and the screen-coordinate TinyTask fixture was skipped. Both Linux update paths passed with local 1.0.0 packages, and the AppImage and tarball contained the same release executable. On Hyprland, the AppImage recorded and played back a macro, and F6 with no delay sent the first key. Under X11, virtual MIDI input through ALSA Midi Through triggered a macro.
+
+These local package tests did not cover Windows ARM64 hardware, a physical MIDI controller or published 1.1.0 downloads.
+
 ## 1.0.0
 
 On Windows x64, all 51 tests passed in debug and release builds, including the TinyTask import fixture. Clippy passed for Windows x64, Windows ARM64 and Linux x86_64.
@@ -77,12 +89,12 @@ All 26 tests passed on Windows and Arch Linux under X11, including the optional 
 2. Run `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --release --locked` on each target.
 3. For the optional import test, download [anivers-farm.rec](https://github.com/TinyTaskEditor/Tinytask-Macro-Editor/blob/main/fixtures/anivers-farm.rec). Check that `git hash-object` returns `60c548dfe4ca07917f841f00eea5f264e9aff06d`. Set `TASKCRAFT_REC_SAMPLE` to the file path on Windows or X11 and run `cargo test --release --locked tiny_task_external_recording -- --ignored`. This test only reads the file.
 4. Run `cargo build --release --locked` after the tests. Keep the two x86_64 builds separate.
-5. Test recording, playback and Auto clicker in a disposable desktop session. Check F8, F9, F10 and F6 from another window. Test Record delay and Auto clicker Start delay. Disable Auto-update, save, reopen and check that the choice persists. Test Clear on saved and unsaved macros. Import small macros with known output. Test the installer twice and confirm removal leaves saved macros and pad sets intact.
+5. Test recording, playback and Auto clicker in a disposable desktop session. Check F8, F9, F10 and F6 from another window. Test Record delay, Auto clicker Start delay and Stop during the pause between repeated playback passes. Disable Auto-update, save, reopen and check that the choice persists. Test Clear on saved and unsaved macros, and test opening and saving macros and MIDI sets. Import small macros with known output. Test the installer twice and confirm removal leaves saved macros and pad sets intact.
 
 ## Packages
 
 - On Windows, use PowerShell 5.1, Node.js, the MSVC x64 and ARM64 build tools and the Rust target `aarch64-pc-windows-msvc`. The ARM64 build also needs `clang-cl` for `aws-lc-sys`. If Visual Studio cannot find it, point `CC_aarch64_pc_windows_msvc` at the LLVM executable. Run `.\packaging\windows\build.ps1` from the repository root. The script verifies the WiX archive and writes Setup, MSI and portable files for both architectures to `dist/`. Use `-Architecture x64` for an x64 build alone.
-- For each architecture, extract the MSI from Setup and compare it with the standalone MSI. Compare the installed executable with the portable EXE. In a Windows VM, test Start search, removal from Installed apps and silent installation. Check the shared Start shortcut and the installation path under Program Files. Removal should clear the preferences in each profile, keep saved macros and MIDI sets, and leave the user PATH unchanged.
+- For each architecture, extract the MSI from Setup and compare it with the standalone MSI. Compare the installed executable with the portable EXE. In a Windows VM, test Start search, removal from Installed apps and silent installation. Check the shared Start shortcut and the installation path under Program Files. Removal should delete the install folder under Program Files even while TaskCraft is open, clear the preferences in each profile, keep saved macros and MIDI sets, and leave the user PATH unchanged.
 - On Linux, download the [x86_64 AppImage runtime](https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64) to `target/runtime-x86_64`. The SHA-256 used for 0.2.1 was `617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46`. Review any runtime change before packaging.
 - From the repository root, run `cargo run --manifest-path packaging/Cargo.toml --release --locked -- target/release/taskcraft`. For a cross-build, pass the target-specific executable path. The tool writes the AppImage and tarball to `dist/`.
 - Extract each package and compare its executable with the build. Run the AppImage directly. Write SHA-256 hashes for all eight packages and `THIRD-PARTY-NOTICES.md` to `SHA256SUMS.txt`.
@@ -92,11 +104,11 @@ All 26 tests passed on Windows and Arch Linux under X11, including the optional 
 Use an elevated PowerShell session in a clean WCTest guest. Copy the repository scripts, the previous release's verified x64 downloads into `previous/` and the candidate's x64 downloads into `dist/`. Keep the original filenames. Run from the repository root.
 
 ```powershell
-./.github/ci/test-windows.ps1 -Architecture x64 -Previous 0.3.0 -Version 1.0.0
-./.github/ci/test-windows.ps1 -Architecture x64 -Previous 0.3.0 -Version 1.0.0 -Interactive
+./.github/ci/test-windows.ps1 -Architecture x64 -Previous 1.0.0 -Version 1.1.0
+./.github/ci/test-windows.ps1 -Architecture x64 -Previous 1.0.0 -Version 1.1.0 -Interactive
 ```
 
-The first run uses silent installers. The second runs the app's update script and waits for the restarted window to close. Both runs compare the installed executable with Portable and check saved macros, MIDI sets and preferences. Use the versions under test in both commands.
+The first run uses silent installers. The second runs the app's update script and waits for the restarted window to close. It then relaunches TaskCraft with the install folder as its working directory, runs uninstall with the window open, and checks that the install folder is removed and the test window closes. Both runs compare the installed executable with Portable and check saved macros, MIDI sets and preferences. Use the versions under test in both commands.
 
 ## Publish
 

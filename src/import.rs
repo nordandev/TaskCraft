@@ -51,9 +51,16 @@ struct Builder {
 }
 
 impl Builder {
-    fn check_pairs(&self, count: u32) -> Result<()> {
-        if count as usize > (MAX_EVENTS - self.tape.events.len()) / 2 {
+    fn repeat_pair(&mut self, count: u32, action: impl Fn(bool) -> Action) -> Result<()> {
+        let count = count as usize;
+        if count > (MAX_EVENTS - self.tape.events.len()) / 2 {
             return Err("Too many events.".into());
+        }
+        let ms = self.tape.duration_ms;
+        let pair = [(ms, action(true)), (ms, action(false))];
+        self.tape.events.reserve(count * 2);
+        for _ in 0..count {
+            self.tape.events.extend_from_slice(&pair);
         }
         Ok(())
     }

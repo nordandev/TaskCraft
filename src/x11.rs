@@ -54,12 +54,13 @@ fn grab(conn: &RustConnection, root: u32, key: u8, shortcut: Shortcut) -> Result
         }
     }
     // Caps Lock and Num Lock must not disable shortcuts.
-    for extra in [
+    let grabs = [
         ModMask::default(),
         ModMask::LOCK,
         ModMask::M2,
         ModMask::LOCK | ModMask::M2,
-    ] {
+    ]
+    .map(|extra| {
         conn.grab_key(
             false,
             root,
@@ -67,8 +68,11 @@ fn grab(conn: &RustConnection, root: u32, key: u8, shortcut: Shortcut) -> Result
             key,
             GrabMode::ASYNC,
             GrabMode::ASYNC,
-        )?
-        .check()?;
+        )
+    });
+    // Queue every grab before waiting for the server to acknowledge them.
+    for grab in grabs {
+        grab?.check()?;
     }
     Ok(())
 }
@@ -126,6 +130,67 @@ impl Drop for GlobalKey {
     }
 }
 
+// Appends pending events and returns true at Stop. The server reports only the current
+// pointer position, so motion between two other events needs a single query.
+fn collect(
+    stop: u8,
+    out: &mut Vec<Action>,
+    mut next: impl FnMut() -> Result<Option<Event>>,
+    mut pointer: impl FnMut() -> Result<Action>,
+) -> Result<bool> {
+    let mut locate = |out: &mut Vec<Action>| -> Result<()> {
+        let point = pointer()?;
+        if out.last() != Some(&point) {
+            out.push(point);
+        }
+        Ok(())
+    };
+    let mut moved = false;
+    let mut stopped = false;
+    for _ in 0..256 {
+        let Some(event) = next()? else {
+            break;
+        };
+        let down = matches!(
+            event,
+            Event::XinputRawKeyPress(_) | Event::XinputRawButtonPress(_)
+        );
+        match event {
+            Event::KeyPress(e) if e.detail == stop => {
+                stopped = true;
+                break;
+            }
+            Event::XinputRawKeyPress(e) | Event::XinputRawKeyRelease(e) => {
+                if (8..=254).contains(&e.detail) {
+                    if std::mem::take(&mut moved) {
+                        locate(out)?;
+                    }
+                    out.push(Action::Key(e.detail as u8, false, down));
+                }
+            }
+            Event::XinputRawMotion(_) => moved = true,
+            Event::XinputRawButtonPress(e) | Event::XinputRawButtonRelease(e) => {
+                moved = false;
+                locate(out)?;
+                match e.detail {
+                    1..=3 => out.push(Action::Button(e.detail as u8, down)),
+                    8..=9 => out.push(Action::Button(e.detail as u8 - 4, down)),
+                    4..=7 if down => out.push(Action::Scroll(
+                        if matches!(e.detail, 4 | 7) { 120 } else { -120 },
+                        e.detail >= 6,
+                    )),
+                    _ => (),
+                }
+            }
+            _ => (),
+        }
+    }
+    if moved {
+        locate(out)?;
+    }
+    Ok(stopped)
+}
+
 pub struct Device {
     conn: RustConnection,
     root: u32,
@@ -175,48 +240,18 @@ impl Device {
         Ok(held)
     }
 
-    fn pointer(&self, out: &mut Vec<Action>) -> Result<()> {
+    fn pointer(&self) -> Result<Action> {
         let p = self.conn.query_pointer(self.root)?.reply()?;
-        let point = Action::Move(p.root_x.into(), p.root_y.into());
-        if out.last() != Some(&point) {
-            out.push(point);
-        }
-        Ok(())
+        Ok(Action::Move(p.root_x.into(), p.root_y.into()))
     }
 
     pub fn poll(&self, out: &mut Vec<Action>) -> Result<bool> {
-        for _ in 0..256 {
-            let Some(event) = self.conn.poll_for_event()? else {
-                break;
-            };
-            let down = matches!(
-                event,
-                Event::XinputRawKeyPress(_) | Event::XinputRawButtonPress(_)
-            );
-            match event {
-                Event::KeyPress(e) if e.detail == self.stop => return Ok(true),
-                Event::XinputRawKeyPress(e) | Event::XinputRawKeyRelease(e) => {
-                    if (8..=254).contains(&e.detail) {
-                        out.push(Action::Key(e.detail as u8, false, down));
-                    }
-                }
-                Event::XinputRawMotion(_) => self.pointer(out)?,
-                Event::XinputRawButtonPress(e) | Event::XinputRawButtonRelease(e) => {
-                    self.pointer(out)?;
-                    match e.detail {
-                        1..=3 => out.push(Action::Button(e.detail as u8, down)),
-                        8..=9 => out.push(Action::Button(e.detail as u8 - 4, down)),
-                        4..=7 if down => out.push(Action::Scroll(
-                            if matches!(e.detail, 4 | 7) { 120 } else { -120 },
-                            e.detail >= 6,
-                        )),
-                        _ => (),
-                    }
-                }
-                _ => (),
-            }
-        }
-        Ok(false)
+        collect(
+            self.stop,
+            out,
+            || Ok(self.conn.poll_for_event()?),
+            || self.pointer(),
+        )
     }
 
     fn emit(&self, kind: u8, detail: u8, x: i16, y: i16) -> Result<()> {
@@ -268,5 +303,101 @@ impl Device {
                 self.emit(xproto::BUTTON_RELEASE_EVENT, button, 0, 0)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STOP: u8 = 76;
+
+    fn key(detail: u32) -> xinput::RawKeyPressEvent {
+        xinput::RawKeyPressEvent {
+            detail,
+            ..Default::default()
+        }
+    }
+
+    fn button(detail: u32) -> xinput::RawButtonPressEvent {
+        xinput::RawButtonPressEvent {
+            detail,
+            ..Default::default()
+        }
+    }
+
+    fn stop() -> Event {
+        Event::KeyPress(xproto::KeyPressEvent {
+            detail: STOP,
+            ..Default::default()
+        })
+    }
+
+    // Each query returns a new position, so the output shows when it happened.
+    fn record(events: Vec<Event>) -> (bool, Vec<Action>, usize) {
+        let mut events = events.into_iter();
+        let mut queries = 0;
+        let mut out = vec![];
+        let stopped = collect(
+            STOP,
+            &mut out,
+            || Ok(events.next()),
+            || {
+                queries += 1;
+                Ok(Action::Move(queries, 0))
+            },
+        )
+        .unwrap();
+        (stopped, out, events.len())
+    }
+
+    #[test]
+    fn grouped_motion_keeps_its_place_between_keys_and_buttons() {
+        let motion = || Event::XinputRawMotion(button(0));
+        let (stopped, out, left) = record(vec![
+            motion(),
+            motion(),
+            Event::XinputRawKeyPress(key(38)),
+            Event::XinputRawKeyRelease(key(38)),
+            motion(),
+            motion(),
+            Event::XinputRawButtonPress(button(1)),
+            Event::XinputRawButtonRelease(button(1)),
+            motion(),
+            Event::XinputRawButtonPress(button(5)),
+            motion(),
+            motion(),
+        ]);
+        assert!(!stopped);
+        assert_eq!(left, 0);
+        assert_eq!(
+            out,
+            [
+                Action::Move(1, 0),
+                Action::Key(38, false, true),
+                Action::Key(38, false, false),
+                Action::Move(2, 0),
+                Action::Button(1, true),
+                Action::Move(3, 0),
+                Action::Button(1, false),
+                Action::Move(4, 0),
+                Action::Scroll(-120, false),
+                Action::Move(5, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn stop_keeps_earlier_motion_and_leaves_later_events() {
+        let motion = || Event::XinputRawMotion(button(0));
+        let (stopped, out, left) = record(vec![motion(), motion(), stop(), motion()]);
+        assert!(stopped);
+        assert_eq!((out, left), (vec![Action::Move(1, 0)], 1));
+
+        // The recorder drops the Stop key only if it is the last event.
+        let raw = Event::XinputRawKeyPress(key(STOP.into()));
+        let (stopped, out, _) = record(vec![motion(), raw, stop()]);
+        assert!(stopped);
+        assert_eq!(out, [Action::Move(1, 0), Action::Key(STOP, false, true)]);
     }
 }
