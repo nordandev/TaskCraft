@@ -37,7 +37,6 @@ impl Builder {
 
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn evdev(vk: u8) -> Option<u8> {
-    // Standard US physical keys. The Xorg evdev driver adds eight to each code.
     Some(match vk {
         b'A'..=b'Z' => [
             30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47,

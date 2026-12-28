@@ -66,7 +66,6 @@ impl Job {
 }
 
 impl Session {
-    /// Starts the worker. The task reports `Message::Finished` once and must reach Iced.
     pub fn start(job: Job, stop: Shortcut, sounds: bool) -> (Self, Task<Message>) {
         let progress = Arc::<Progress>::default();
         let session = Self {
@@ -77,7 +76,6 @@ impl Session {
         };
         let result = spawn(move || {
             let sounds = Sounds::new(sounds);
-            // The device closes before the result is sent, so its shortcut is free again.
             let result = run(job, &progress, stop, &sounds);
             match &result {
                 Ok(Outcome::Recorded(..)) => sounds.play(Cue::RecordEnd),
@@ -92,7 +90,6 @@ impl Session {
     }
 }
 
-/// Runs `work` on its own thread and resolves as soon as it ends.
 fn spawn(
     work: impl FnOnce() -> std::result::Result<Outcome, String> + Send + 'static,
 ) -> impl Future<Output = std::result::Result<Outcome, String>> {
@@ -103,7 +100,6 @@ fn spawn(
     }
 }
 
-/// Sleeps until `due`. Returns false as soon as the user stops the session.
 pub fn wait(
     due: Instant,
     state: &Progress,
@@ -160,7 +156,6 @@ fn run(job: Job, state: &Progress, shortcut: Shortcut, sounds: &Sounds) -> Resul
         Job::Record {
             source, auto_trim, ..
         } => {
-            // Ignore keys held when recording starts, including repeats of the Record shortcut.
             let mut held = device.record(source)?;
             state.ready.store(true, Relaxed);
             sounds.play(Cue::RecordStart);
@@ -199,7 +194,6 @@ fn run(job: Job, state: &Progress, shortcut: Shortcut, sounds: &Sounds) -> Resul
                 if stopping && state.stop_click.load(Relaxed) {
                     trim_stop_click(&mut tape);
                 } else if stop || stopping {
-                    // A shortcut can span multiple polls. Drop its trailing modifier presses.
                     while let Some(&(_, Action::Key(code, _, true))) = tape.events.last() {
                         if code != stop_code && shortcut.mods & crate::settings::modifier(code) == 0
                         {
@@ -365,7 +359,6 @@ mod tests {
         assert_eq!(polls, 3);
         assert!(wait(far, &state, || Err("Device lost.".into())).is_err());
 
-        // Stop wins even when the next event is already due.
         state.stop.store(true, Relaxed);
         assert!(!wait(due, &state, || Ok(false)).unwrap());
     }

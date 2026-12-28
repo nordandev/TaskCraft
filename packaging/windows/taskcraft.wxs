@@ -11,7 +11,6 @@
     <Property Id="ARPPRODUCTICON" Value="TaskCraft.ico" />
     <Property Id="ARPURLINFOABOUT" Value="$(var.ProjectUrl)" />
     <Property Id="ARPNOREPAIR" Value="1" />
-    <!-- Restart Manager can interrupt saving an open recording during removal. -->
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
     <Property Id="TCLAUNCH" Secure="yes" />
@@ -51,7 +50,6 @@
         <RemoveFolder Id="RemoveAppFolder" On="uninstall" />
       </Component>
     </DirectoryRef>
-    <!-- Burn hides the MSI. Give Windows Search the path of the visible entry. -->
     <DirectoryRef Id="TARGETDIR">
       <Component Id="BundleLocation" Guid="C63536B6-2E72-4589-A73B-68984CB0DCB0" Win64="no">
         <Condition>TCBUNDLEKEY</Condition>
@@ -63,7 +61,6 @@
       <ComponentRef Id="Application" />
       <ComponentRef Id="BundleLocation" />
     </Feature>
-    <!-- Keep preferences during a major upgrade. Never remove user recordings or MIDI sets. -->
     <CustomAction Id="PurgePreferences" FileKey="TaskCraftExe" ExeCommand="--purge-all-users"
                   Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="LaunchAfterSetup" Directory="INSTALLFOLDER"

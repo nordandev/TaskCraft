@@ -181,7 +181,6 @@ mod system {
         if path.try_exists()? {
             return Err("A TaskCraft shortcut already exists.".into());
         }
-        // SAFETY: all COM interfaces are dropped in the closure before uninitialization.
         unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
             let result = (|| -> Result<()> {
@@ -225,7 +224,6 @@ mod system {
         result
     }
 
-    // MSI runs this on removal only. Keep the saved macros and pad sets.
     pub fn purge_all_users() -> Result<()> {
         let profiles = RegKey::predef(HKEY_LOCAL_MACHINE)
             .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList")?;
@@ -235,7 +233,6 @@ mod system {
             let path: String = profile.get_value("ProfileImagePath")?;
             let source = HSTRING::from(path);
             let mut buffer = vec![0u16; 32768];
-            // The returned character count includes the trailing null.
             let count = unsafe {
                 ExpandEnvironmentStringsW(source.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32)
             } as usize;
@@ -282,8 +279,6 @@ mod system {
             FILE_SHARE_READ, FILE_SHARE_WRITE,
         };
 
-        // Hold each directory open without delete sharing so it cannot be
-        // swapped for a junction while the installer runs as SYSTEM.
         let mut guards = Vec::new();
         let mut dir = root.to_path_buf();
         for part in ["", "AppData", "Local"] {

@@ -13,7 +13,7 @@
   <a href="#windows"><img alt="Windows x64 and ARM64" src="https://img.shields.io/badge/Windows-x64%20%7C%20ARM64-2f7bf5?style=flat-square"></a>
   <a href="#platforms"><img alt="Linux X11 and Wayland" src="https://img.shields.io/badge/Linux-X11%20%7C%20Wayland-2f7bf5?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square"></a>
-  <a href="https://github.com/nordandev/TaskCraft/releases/tag/1.1.1"><img alt="TaskCraft 1.1.1" src="https://img.shields.io/badge/release-1.1.1-007ec6?style=flat-square"></a>
+  <a href="https://github.com/nordandev/TaskCraft/releases/tag/1.2.0"><img alt="TaskCraft 1.2.0" src="https://img.shields.io/badge/release-1.2.0-007ec6?style=flat-square"></a>
 </p>
 
 <p align="center">
@@ -57,17 +57,17 @@
 
 ## Installation
 
-Download [TaskCraft 1.1.1](https://github.com/nordandev/TaskCraft/releases/tag/1.1.1). You can check your download against `SHA256SUMS.txt` on the release page. If you use 0.3.0 or later with Auto-update on, TaskCraft checks for the update at startup. On earlier versions, install 1.1.1 manually.
+Download [TaskCraft 1.2.0](https://github.com/nordandev/TaskCraft/releases/tag/1.2.0). You can check your download against `SHA256SUMS.txt` on the release page. If you use 0.3.0 or later with Auto-update on, TaskCraft checks for the update at startup. On earlier versions, install 1.2.0 manually.
 
 ### Windows
 
-Choose x64 for Intel or AMD processors and ARM64 for Windows on Arm. If you installed 0.1.0 or 0.1.1, close TaskCraft and uninstall it from Settings > Apps > Installed apps before running the 1.1.1 installer. Skip this step if you used a portable copy.
+Choose x64 for Intel or AMD processors and ARM64 for Windows on Arm. If you installed 0.1.0 or 0.1.1, close TaskCraft and uninstall it from Settings > Apps > Installed apps before running the 1.2.0 installer. Skip this step if you used a portable copy.
 
 | Download | x64 | ARM64 |
 | :--- | :--- | :--- |
-| Setup wizard | [Setup EXE](https://github.com/nordandev/TaskCraft/releases/download/1.1.1/TaskCraft-1.1.1-x64-setup.exe) | [Setup EXE](https://github.com/nordandev/TaskCraft/releases/download/1.1.1/TaskCraft-1.1.1-arm64-setup.exe) |
-| Windows Installer | [MSI](https://github.com/nordandev/TaskCraft/releases/download/1.1.1/TaskCraft-1.1.1-x64.msi) | [MSI](https://github.com/nordandev/TaskCraft/releases/download/1.1.1/TaskCraft-1.1.1-arm64.msi) |
-| Run without installing | [Portable EXE](https://github.com/nordandev/TaskCraft/releases/download/1.1.1/TaskCraft-1.1.1-x64-portable.exe) | [Portable EXE](https://github.com/nordandev/TaskCraft/releases/download/1.1.1/TaskCraft-1.1.1-arm64-portable.exe) |
+| Setup wizard | [Setup EXE](https://github.com/nordandev/TaskCraft/releases/download/1.2.0/TaskCraft-1.2.0-x64-setup.exe) | [Setup EXE](https://github.com/nordandev/TaskCraft/releases/download/1.2.0/TaskCraft-1.2.0-arm64-setup.exe) |
+| Windows Installer | [MSI](https://github.com/nordandev/TaskCraft/releases/download/1.2.0/TaskCraft-1.2.0-x64.msi) | [MSI](https://github.com/nordandev/TaskCraft/releases/download/1.2.0/TaskCraft-1.2.0-arm64.msi) |
+| Run without installing | [Portable EXE](https://github.com/nordandev/TaskCraft/releases/download/1.2.0/TaskCraft-1.2.0-x64-portable.exe) | [Portable EXE](https://github.com/nordandev/TaskCraft/releases/download/1.2.0/TaskCraft-1.2.0-arm64-portable.exe) |
 
 Use either Setup or MSI. Both install TaskCraft in `Program Files\TaskCraft` for all users. Each Windows account has its own settings. Open Start and type `TaskCraft` to launch it. To uninstall, close TaskCraft and remove it from Settings > Apps > Installed apps. This removes preferences from all user profiles and keeps saved macros and MIDI sets.
 
@@ -77,17 +77,17 @@ TaskCraft uses ALSA for MIDI and sound cues, and the desktop portal for file dia
 
 The AppImage and the Linux archive each have a separate `.asc` file. [Verify the OpenPGP signature](docs/signing.md#verify-a-download) before running or extracting either download.
 
-Download the [AppImage](https://github.com/nordandev/TaskCraft/releases/download/1.1.1/TaskCraft-1.1.1-linux-x86_64.AppImage) and open a terminal in the download folder.
+Download the [AppImage](https://github.com/nordandev/TaskCraft/releases/download/1.2.0/TaskCraft-1.2.0-linux-x86_64.AppImage) and open a terminal in the download folder.
 
 ```sh
-chmod +x TaskCraft-1.1.1-linux-x86_64.AppImage
-./TaskCraft-1.1.1-linux-x86_64.AppImage
+chmod +x TaskCraft-1.2.0-linux-x86_64.AppImage
+./TaskCraft-1.2.0-linux-x86_64.AppImage
 ```
 
-If your system cannot mount an AppImage, download the [archive](https://github.com/nordandev/TaskCraft/releases/download/1.1.1/TaskCraft-1.1.1-linux-x86_64.tar.gz). Extract it into an empty folder.
+If your system cannot mount an AppImage, download the [archive](https://github.com/nordandev/TaskCraft/releases/download/1.2.0/TaskCraft-1.2.0-linux-x86_64.tar.gz). Extract it into an empty folder.
 
 ```sh
-tar -xzf TaskCraft-1.1.1-linux-x86_64.tar.gz
+tar -xzf TaskCraft-1.2.0-linux-x86_64.tar.gz
 ./taskcraft
 ```
 

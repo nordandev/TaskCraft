@@ -32,8 +32,6 @@ const KEYBOARD: &str = "TaskCraft Keyboard";
 const POINTER: &str = "TaskCraft Absolute Pointer";
 const MOUSE: &str = "TaskCraft Mouse";
 
-// EVIOCSMASK applies only to our descriptor. Outside Record, let the kernel
-// deliver only the shortcut key and its modifiers, without MSC_SCAN events.
 #[repr(C)]
 struct InputMask {
     kind: u32,
@@ -57,7 +55,6 @@ fn allow_only(file: &fs::File, kind: u16, codes: &[u16]) -> Result<()> {
         size: size_of_val(&bits) as u32,
         bits: bits.as_ptr() as u64,
     };
-    // SAFETY: both the kernel input_mask and its bitmap live until the ioctl returns.
     unsafe { set_mask(file.as_raw_fd(), &mask)? };
     Ok(())
 }
@@ -69,7 +66,6 @@ struct Source {
     pointer: Option<Pointer>,
 }
 
-// Hyper-V presents the mouse as two absolute axes instead of relative motion.
 struct Pointer {
     range: [AbsInfo; 2],
     point: [u16; 2],
@@ -150,7 +146,6 @@ impl Hotkey {
     }
 }
 
-// The kernel prints native words in hex, highest first, without leading zero words.
 fn has_any(bitmap: &str, codes: &[u16]) -> Option<bool> {
     let width = usize::BITS as usize;
     let mut matched = None;
@@ -164,8 +159,6 @@ fn has_any(bitmap: &str, codes: &[u16]) -> Option<bool> {
     matched
 }
 
-// Closing an event device waits for the kernel. Skip opening one only if sysfs proves
-// that it cannot match.
 fn may_match(device: &Path, codes: &[u16]) -> bool {
     let read = |file: &str| fs::read_to_string(device.join(file)).ok();
     let own = read("name")
@@ -203,7 +196,6 @@ fn sources(shortcut: Hotkey, source: Option<InputSource>) -> Result<Vec<Source>>
             )?;
             allow_only(&file, 0, &[EventType::KEY.0])?;
         } else if source == Some(InputSource::Mouse) {
-            // Keep Stop active without receiving the rest of the keyboard.
             let mut keys = vec![shortcut.key.0, 29, 97, 42, 54, 56, 100];
             keys.extend(BUTTONS);
             allow_only(&file, EventType::KEY.0, &keys)?;
@@ -275,8 +267,6 @@ fn shortcut_pressed(inputs: &mut [Source], shortcut: Hotkey) -> Result<bool> {
 }
 
 pub struct GlobalKey {
-    // Closing this endpoint wakes poll. evdev listeners do not grab the key, so the
-    // UI need not wait for the worker to close its devices. App rejects stale presses.
     _cancel: UnixStream,
 }
 
@@ -358,33 +348,40 @@ impl Device {
         }
         self.inputs = sources(self.stop, Some(source))?;
         self.recording = true;
-        // Frame already drops evdev repeat events.
         Ok([false; 256])
     }
 
     pub fn poll(&mut self, out: &mut Vec<Action>) -> Result<bool> {
+        const BATCH_SIZE: usize = 32;
+        const MAX_BATCHES: usize = 8;
         if !self.recording {
             return shortcut_pressed(&mut self.inputs, self.stop);
         }
         for source in &mut self.inputs {
-            let events = match source.device.fetch_events() {
-                Ok(events) => events,
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
-                Err(e) => return Err(e.into()),
-            };
-            for e in events {
-                if let Some(p) = &mut source.pointer {
-                    p.input(e, out);
-                }
-                if self.stop.pressed(&mut source.modifiers, e) {
-                    if let Some(cursor) = &mut self.cursor {
-                        cursor.poll(out)?;
+            for _ in 0..MAX_BATCHES {
+                let events = match source.device.fetch_events() {
+                    Ok(events) => events,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                    Err(e) => return Err(e.into()),
+                };
+                let full = events.size_hint().0 >= BATCH_SIZE;
+                for e in events {
+                    if let Some(p) = &mut source.pointer {
+                        p.input(e, out);
                     }
-                    return Ok(true);
+                    if self.stop.pressed(&mut source.modifiers, e) {
+                        if let Some(cursor) = &mut self.cursor {
+                            cursor.poll(out)?;
+                        }
+                        return Ok(true);
+                    }
+                    source
+                        .frame
+                        .input(e.event_type().0, e.code(), e.value(), out)?;
                 }
-                source
-                    .frame
-                    .input(e.event_type().0, e.code(), e.value(), out)?;
+                if !full {
+                    break;
+                }
             }
         }
         if let Some(cursor) = &mut self.cursor {
@@ -421,7 +418,6 @@ impl SharedOutput {
         let mut slot = self.0.lock().map_err(|_| "Playback output failed.")?;
         let result = slot.as_mut().ok_or("Playback output failed.")?.send(action);
         if result.is_err() {
-            // Disconnect any held keys and let the next session reopen the devices.
             *slot = None;
         }
         result
@@ -518,7 +514,6 @@ mod tests {
         assert_eq!(fds[0].any(), Some(true));
     }
 
-    // Key bitmaps of a PC keyboard, a five-button mouse and a power button.
     const PC_KEYS: &str = "402000000 3803078f800d001 feffffdfffefffff fffffffffffffffe\n";
     const MOUSE_KEYS: &str = "1f0000 0 0 0 0\n";
     const POWER_KEYS: &str = "10000000000000 0\n";
@@ -531,12 +526,10 @@ mod tests {
             assert_eq!(has_any(MOUSE_KEYS, &[code(vk)]), Some(false));
             assert_eq!(has_any(POWER_KEYS, &[code(vk)]), Some(false));
         }
-        // The Auto clicker shortcut can be the middle button or a side button.
         for vk in 4..=6 {
             assert_eq!(has_any(MOUSE_KEYS, &[code(vk)]), Some(true));
             assert_eq!(has_any(PC_KEYS, &[code(vk)]), Some(false));
         }
-        // Recording the mouse needs both the Stop key and the left button.
         let recording = [code(121), KeyCode::BTN_LEFT.0];
         assert_eq!(has_any(PC_KEYS, &recording), Some(true));
         assert_eq!(has_any(MOUSE_KEYS, &recording), Some(true));

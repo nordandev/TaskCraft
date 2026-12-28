@@ -1,7 +1,7 @@
 # Made by Nordan
 [package]
 name = "taskcraft"
-version = "1.1.1"
+version = "1.2.0"
 edition = "2024"
 authors = ["Nordan"]
 license = "MIT"
@@ -55,7 +55,6 @@ lto = "thin"
 strip = true
 overflow-checks = true
 
-# Optimize the event loop and file handling for speed. Keep dependencies small.
 [profile.release.package.taskcraft]
 opt-level = 3
 

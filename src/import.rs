@@ -88,7 +88,6 @@ impl Builder {
         self.emit(Action::Move(x, y))
     }
 
-    // TinyTask stores a sequence of 32-bit Windows EVENTMSG records.
     fn rec(&mut self, bytes: &[u8]) -> Result<()> {
         if bytes.is_empty() || !bytes.len().is_multiple_of(20) || bytes.len() / 20 > MAX_EVENTS {
             return Err("Invalid TinyTask recording size.".into());

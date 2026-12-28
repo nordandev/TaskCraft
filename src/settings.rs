@@ -69,7 +69,6 @@ const FN: [Named; 12] = [
     Named::F12,
 ];
 
-// Store virtual key numbers so the same shortcut can be translated by each backend.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Shortcut {
     pub vk: u8,
@@ -221,7 +220,6 @@ pub struct Preferences {
     pub sounds: bool,
     #[serde(default)]
     pub record_delay: bool,
-    // Older settings files include this field.
     #[serde(default, skip_serializing)]
     play_delay: bool,
     #[serde(default = "enabled_by_default")]
@@ -302,7 +300,6 @@ impl Preferences {
         for binding in fixed {
             self.keys[binding as usize] = defaults.key(binding);
         }
-        // Older versions allowed plain Record keys and reassignment of Ctrl+O and Ctrl+S.
         for binding in [Binding::Record, Binding::Play, Binding::Stop] {
             let key = self.key(binding);
             if key.check(binding).is_ok() && !fixed.iter().any(|&b| self.key(b) == key) {
@@ -314,7 +311,6 @@ impl Preferences {
                 .find(|&k| k.check(binding).is_ok() && self.find(k).is_none())
                 .ok_or("No available shortcut.")?;
         }
-        // Existing shortcuts take precedence over the new clicker shortcut.
         if self.keys.contains(&self.clicker.trigger)
             || self.clicker.trigger.check(Binding::Clicker).is_err()
         {

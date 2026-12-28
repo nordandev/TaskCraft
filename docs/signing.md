@@ -15,11 +15,11 @@ Use GnuPG with [`--assert-signer` support](https://www.gnupg.org/documentation/m
 2. Run `gpg --show-keys --with-fingerprint taskcraft-release-key.asc`. Compare the full fingerprint with a copy you trust from an independent source. Stop if they differ.
 3. Run `gpg --import taskcraft-release-key.asc`. If the import succeeds, verify the signature against the exact file you downloaded.
 
-For TaskCraft 1.1.1, run the command for your Linux download.
+For TaskCraft 1.2.0, run the command for your Linux download.
 
 ```sh
-gpg --assert-signer D79123A3EF6FA02F09EC92B8136C2C2ED6FDB18A --verify TaskCraft-1.1.1-linux-x86_64.AppImage.asc TaskCraft-1.1.1-linux-x86_64.AppImage
-gpg --assert-signer D79123A3EF6FA02F09EC92B8136C2C2ED6FDB18A --verify TaskCraft-1.1.1-linux-x86_64.tar.gz.asc TaskCraft-1.1.1-linux-x86_64.tar.gz
+gpg --assert-signer D79123A3EF6FA02F09EC92B8136C2C2ED6FDB18A --verify TaskCraft-1.2.0-linux-x86_64.AppImage.asc TaskCraft-1.2.0-linux-x86_64.AppImage
+gpg --assert-signer D79123A3EF6FA02F09EC92B8136C2C2ED6FDB18A --verify TaskCraft-1.2.0-linux-x86_64.tar.gz.asc TaskCraft-1.2.0-linux-x86_64.tar.gz
 ```
 
 For other versions, change both filenames to match the release. Stop if verification fails or the signature is missing.
@@ -34,8 +34,8 @@ The Release workflow publishes packages, notices and checksums. It does not crea
 2. From the repository root, use Node.js and GnuPG to sign the AppImage and archive. Replace the version in both commands when signing a later release.
 
    ```sh
-   node packaging/sign.mjs dist/TaskCraft-1.1.1-linux-x86_64.AppImage
-   node packaging/sign.mjs dist/TaskCraft-1.1.1-linux-x86_64.tar.gz
+   node packaging/sign.mjs dist/TaskCraft-1.2.0-linux-x86_64.AppImage
+   node packaging/sign.mjs dist/TaskCraft-1.2.0-linux-x86_64.tar.gz
    ```
 
    On Windows the script prefers GnuPG from Git for Windows. Enter the passphrase in the GnuPG prompt when asked. For a local secret manager that supplies the passphrase through a pipe, set `TASKCRAFT_SIGN_STDIN=1` for that command only. Never put the passphrase on the command line.

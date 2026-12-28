@@ -50,7 +50,6 @@ impl Target {
             return Ok(());
         }
 
-        // Windows Installer needs TaskCraft to exit before it can replace the executable.
         let system = PathBuf::from(env::var_os("SystemRoot").ok_or("Missing Windows directory.")?)
             .join("System32");
         Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"))
@@ -67,7 +66,6 @@ impl Target {
             .env("TC_HASH", super::sha256(bytes))
             .env("TC_APP", exe)
             .spawn()?;
-        // The installer process owns the temporary directory from here on.
         let _ = temp.keep();
         Ok(())
     }

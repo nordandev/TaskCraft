@@ -45,8 +45,6 @@ fn main() -> iced::Result {
     }
     #[cfg(windows)]
     {
-        // Windows locks the working directory. Let MSI remove the install folder
-        // even while the user still has an unsaved recording open.
         if let Some(root) = std::env::var_os("SystemRoot") {
             let _ = std::env::set_current_dir(root);
         }
@@ -182,7 +180,6 @@ struct App {
     closing: bool,
 }
 
-// Dropping the sender on a spawn failure or panic wakes the receiver with an error.
 fn background<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> iced::futures::channel::oneshot::Receiver<T> {
@@ -204,7 +201,6 @@ fn combine(a: Task<Message>, b: Task<Message>) -> Task<Message> {
 impl App {
     fn boot() -> (Self, Task<Message>) {
         let mut app = Self::with_preferences(Preferences::load());
-        // A zero-delay shortcut can run before Wayland discovers a newly created device.
         if app.prefs.clicker.delay == 0 {
             let _ = app.output().prepare(false);
         }
@@ -695,7 +691,6 @@ impl App {
                 return Task::none();
             }
             Message::Global(id, binding, pressed) => {
-                // A previous file or a dismissed dialog may still have a queued notification.
                 if id != self.registration || !matches!(self.keys[binding as usize], Some(Ok(_))) {
                     return Task::none();
                 }
@@ -721,7 +716,6 @@ impl App {
                 self.icons = icons::Icons::new(scale);
                 return window::set_icon(id, icons::Icons::window(scale));
             }
-            // The view reads progress from the worker. Finished arrives separately.
             Message::RefreshProgress => return Task::none(),
             Message::Finished(result) => {
                 self.finish(Arc::unwrap_or_clone(result));
@@ -888,7 +882,6 @@ impl App {
                 self.release_keys();
                 self.clicker_open ^= true;
                 if self.clicker_open {
-                    // Give Wayland time to discover the devices before a zero-delay click.
                     let _ = self.output().prepare(false);
                 } else if self.tape.events.is_empty() && self.prefs.clicker.delay != 0 {
                     self.playback_output = None;
@@ -958,7 +951,6 @@ impl App {
             }
             Save | Open => return self.file(action == Save),
             Close => {
-                // Release the global shortcuts before Iced shuts down its event loop.
                 self.closing = true;
                 return iced::exit();
             }
@@ -980,8 +972,6 @@ impl App {
     }
 
     fn prepare_playback(&mut self) {
-        // Wayland needs time to discover the virtual devices before the first event.
-        // If access fails, Play retries and reports the error in the recorder.
         let absolute = self.tape.absolute_pointer();
         let _ = self.output().prepare(absolute);
     }
@@ -1058,7 +1048,6 @@ impl App {
                 Midi => {
                     pads.visible = true;
                     pads.output = None;
-                    // A scan still running from an earlier open is reused.
                     if !pads.connected() && !pads.scanning {
                         return Ok(Task::perform(pads.scan(), Message::MidiScanned));
                     }

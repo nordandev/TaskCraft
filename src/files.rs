@@ -100,7 +100,6 @@ impl App {
             }
         };
         let start = move |dialog| background(move || job.run(dialog).map_err(|e| e.to_string()));
-        // Keep the owner alive until FileDone, including while a close request is pending.
         let worker = match self.window {
             Some(id) => window::run(id, move |parent| {
                 start(FileDialog::new().set_parent(parent))

@@ -1,7 +1,11 @@
 // Made by Nordan
 use crate::Result;
 use serde::{Deserialize, Serialize};
-use std::{fs::File, io::Read, path::Path};
+use std::{
+    fs::File,
+    io::{BufWriter, Read, Write},
+    path::Path,
+};
 
 pub const MAX_EVENTS: usize = 120_000;
 pub const MAX_MS: u32 = 3_600_000;
@@ -18,7 +22,6 @@ pub enum Action {
 }
 
 impl Action {
-    // Match each press to the release we owe the desktop if playback stops.
     pub fn release(self) -> Option<(Self, bool)> {
         match self {
             Self::Button(n, down) => Some((Self::Button(n, false), down)),
@@ -141,13 +144,17 @@ fn read_bytes(path: &Path, limit: u64) -> Result<Vec<u8>> {
 }
 
 pub fn save_json(path: &Path, value: &impl Serialize) -> Result<()> {
-    let data = serde_json::to_vec(value)?;
-    if data.len() as u64 > FILE_LIMIT {
+    let temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid path.")?)?;
+    let file = temp.as_file();
+    {
+        let mut writer = BufWriter::new(file);
+        serde_json::to_writer(&mut writer, value)?;
+        writer.flush()?;
+    }
+    if file.metadata()?.len() > FILE_LIMIT {
         return Err("The file exceeds 16 MiB.".into());
     }
-    let mut temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("Invalid path.")?)?;
-    std::io::Write::write_all(&mut temp, &data)?;
-    temp.as_file().sync_all()?;
+    file.sync_all()?;
     temp.persist(path)?;
     Ok(())
 }
@@ -182,6 +189,21 @@ mod tests {
         assert!(read_bytes(&path, 4096).is_err());
         assert_eq!(read_bytes(&path, 4097).unwrap().len(), 4097);
         assert!(read_bytes(dir.path(), 4096).is_err());
+    }
+
+    #[test]
+    fn oversized_save_preserves_the_previous_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.taskcraft");
+        let tape = sample();
+        tape.save(&path).unwrap();
+        let oversized = "a".repeat(FILE_LIMIT as usize - 1);
+        assert!(save_json(&path, &oversized).is_err());
+        assert_eq!(
+            std::fs::read(path).unwrap(),
+            serde_json::to_vec(&tape).unwrap()
+        );
+        assert_eq!(dir.path().read_dir().unwrap().count(), 1);
     }
 
     #[test]

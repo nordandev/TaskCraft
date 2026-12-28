@@ -28,7 +28,6 @@ impl Sounds {
         static PLAYER: OnceLock<mpsc::SyncSender<Cue>> = OnceLock::new();
         Self(enabled.then(|| {
             PLAYER.get_or_init(|| {
-                // A short macro can finish before its start cue ends. Keep both in order.
                 let (tx, rx) = mpsc::sync_channel::<Cue>(2);
                 let _ = std::thread::Builder::new().spawn(move || {
                     for cue in rx {
@@ -42,7 +41,6 @@ impl Sounds {
 
     pub fn play(&self, cue: Cue) {
         if let Some(tx) = self.0 {
-            // An unavailable or busy audio device must never stall a macro.
             let _ = tx.try_send(cue);
         }
     }
@@ -51,7 +49,6 @@ impl Sounds {
 #[cfg(windows)]
 fn play_wav(wav: &'static [u8]) -> bool {
     use windows_sys::Win32::Media::Audio::{PlaySoundA, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
-    // SND_MEMORY reads the embedded RIFF data. The buffer outlives the synchronous call.
     unsafe {
         PlaySoundA(
             wav.as_ptr(),

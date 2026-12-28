@@ -1,4 +1,7 @@
 Copyright (c) .NET Foundation and contributors.
+Nordan adapted WixStdBA RtfTheme.xml from WiX Toolset 3.14 (wix3141rtm) in theme.xml
+to add the LaunchTaskCraft checkbox and translated the theme strings in thm.wxl.
+
 This software is released under the Microsoft Reciprocal License (MS-RL) (the "License"); you may not use the software except in compliance with the License.
 
 The text of the Microsoft Reciprocal License (MS-RL) can be found online at:

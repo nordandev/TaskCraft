@@ -35,7 +35,6 @@ thread_local! {
 
 unsafe extern "system" fn trigger_mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && matches!(w as u32, WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
-        // The hook runs on the thread that owns this shortcut.
         let event = unsafe { &*(l as *const MSLLHOOKSTRUCT) };
         let button = match (w as u32, event.mouseData >> 16) {
             (WM_MBUTTONDOWN, _) => 2,
@@ -57,7 +56,6 @@ impl GlobalKey {
     ) -> Result<Self> {
         let (ready, registration) = std::sync::mpsc::channel();
         let worker = std::thread::Builder::new().spawn(move || {
-            // A thread hotkey needs a message queue independent of the Iced event loop.
             unsafe {
                 let mut msg = MSG::default();
                 PeekMessageW(&mut msg, null_mut(), 0, 0, PM_NOREMOVE);
@@ -114,7 +112,6 @@ impl Drop for GlobalKey {
     fn drop(&mut self) {
         if let Some(worker) = self.worker.take() {
             if !worker.is_finished() {
-                // Wake the thread that owns the registration before joining it.
                 unsafe {
                     PostThreadMessageW(self.id, WM_APP, 0, 0);
                 }
@@ -135,8 +132,6 @@ pub fn set_taskbar_icon(window: &dyn iced::window::Window) {
     use iced::window::raw_window_handle::RawWindowHandle;
     let Ok(handle) = window.window_handle() else { return };
     let RawWindowHandle::Win32(win) = handle.as_raw() else { return };
-    // Winit sets ICON_SMALL for the title bar. Give the shell a separate
-    // large icon from resource 1 in the executable. Windows owns LR_SHARED.
     unsafe {
         let icon = LoadImageW(
             GetModuleHandleW(null_mut()),
@@ -159,7 +154,6 @@ fn queue() -> std::sync::MutexGuard<'static, Vec<Action>> {
 fn window_key(vk: usize, bits: u32) -> Option<Action> {
     let extended = bits & (1 << 24) != 0;
     let scan = (bits >> 16) & 0xff;
-    // Window messages combine left and right modifiers. Match the low-level key codes.
     let key = match vk {
         16 if scan == 0x36 => VK_RSHIFT,
         16 => VK_LSHIFT,
@@ -173,7 +167,6 @@ fn window_key(vk: usize, bits: u32) -> Option<Action> {
     Some(Action::Key(key as u8, extended, bits & (1 << 31) == 0))
 }
 
-// Windows can deliver keys to our window without calling the low-level hook.
 unsafe extern "system" fn window_keyboard(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32
         && let Some(key) = window_key(w, l as u32)
@@ -190,9 +183,7 @@ unsafe extern "system" fn window_keyboard(code: i32, w: WPARAM, l: LPARAM) -> LR
 
 unsafe extern "system" fn keyboard(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
-        // Windows passes a KBDLLHOOKSTRUCT for the duration of this callback.
         let k = unsafe { &*(l as *const KBDLLHOOKSTRUCT) };
-        // The window hook already handles keys routed to TaskCraft.
         if k.flags & LLKHF_INJECTED == 0
             && (8..=254).contains(&k.vkCode)
             && Some(unsafe { GetWindowThreadProcessId(GetForegroundWindow(), null_mut()) })
@@ -210,7 +201,6 @@ unsafe extern "system" fn keyboard(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 
 unsafe extern "system" fn mouse(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 {
-        // Windows passes an MSLLHOOKSTRUCT for the duration of this callback.
         let m = unsafe { &*(l as *const MSLLHOOKSTRUCT) };
         if m.flags & LLMHF_INJECTED == 0 {
             let msg = w as u32;
@@ -259,7 +249,6 @@ impl Device {
         _absolute: bool,
         stop: Shortcut,
     ) -> Result<Self> {
-        // The worker owns the Stop shortcut for the duration of this session.
         unsafe {
             if RegisterHotKey(
                 null_mut(),
@@ -316,7 +305,6 @@ impl Device {
     pub fn poll(&self, out: &mut Vec<Action>) -> Result<bool> {
         let mut msg = MSG::default();
         let mut stop = false;
-        // PeekMessage also dispatches the low-level hook callbacks on this thread.
         unsafe {
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_HOTKEY {
@@ -328,7 +316,6 @@ impl Device {
         }
         if self.hooks.iter().any(|hook| !hook.is_null()) {
             std::mem::swap(out, &mut *queue());
-            // Keep keys queued just before Stop, even if both arrive in the same poll.
             if stop
                 && let Some(i) = out
                     .iter()
@@ -410,7 +397,6 @@ impl Device {
                 input.Anonymous.mi = m;
             }
         }
-        // The INPUT union above contains the member selected by its type.
         if unsafe { SendInput(1, &input, size_of::<INPUT>() as i32) } != 1 {
             return Err("Windows blocked playback. Check the target window's permissions.".into());
         }

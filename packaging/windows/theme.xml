@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Made by Nordan -->
-<!-- WixStdBA RtfTheme.xml from WiX Toolset 3.14 (tag wix3141rtm), changed by Nordan:
-     the Install page has a LaunchTaskCraft checkbox. Copyright (c) .NET Foundation and
-     contributors. Microsoft Reciprocal License, see WIX-LICENSE.txt. -->
 <Theme xmlns="http://wixtoolset.org/schemas/thmutil/2010">
     <Window Width="485" Height="300" HexStyle="100a0000" FontId="0">#(loc.Caption)</Window>
     <Font Id="0" Height="-12" Weight="500" Foreground="000000" Background="FFFFFF">Segoe UI</Font>

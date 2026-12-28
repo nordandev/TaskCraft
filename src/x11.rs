@@ -53,7 +53,6 @@ fn grab(conn: &RustConnection, root: u32, key: u8, shortcut: Shortcut) -> Result
             mods |= mask;
         }
     }
-    // Caps Lock and Num Lock must not disable shortcuts.
     let grabs = [
         ModMask::default(),
         ModMask::LOCK,
@@ -70,7 +69,6 @@ fn grab(conn: &RustConnection, root: u32, key: u8, shortcut: Shortcut) -> Result
             GrabMode::ASYNC,
         )
     });
-    // Queue every grab before waiting for the server to acknowledge them.
     for grab in grabs {
         grab?.check()?;
     }
@@ -122,7 +120,6 @@ impl GlobalKey {
 
 impl Drop for GlobalKey {
     fn drop(&mut self) {
-        // Closing the dedicated X11 connection releases the grabs and wakes wait_for_event.
         let _ = self.socket.shutdown(std::net::Shutdown::Both);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
@@ -130,8 +127,6 @@ impl Drop for GlobalKey {
     }
 }
 
-// Appends pending events and returns true at Stop. The server reports only the current
-// pointer position, so motion between two other events needs a single query.
 fn collect(
     stop: u8,
     out: &mut Vec<Action>,
@@ -299,8 +294,12 @@ impl Device {
                     (true, false) => 6,
                     (true, true) => 7,
                 };
-                self.emit(xproto::BUTTON_PRESS_EVENT, button, 0, 0)?;
-                self.emit(xproto::BUTTON_RELEASE_EVENT, button, 0, 0)
+                let send = |kind| self.conn.xtest_fake_input(kind, button, 0, self.root, 0, 0, 0);
+                let press = send(xproto::BUTTON_PRESS_EVENT)?;
+                let release = send(xproto::BUTTON_RELEASE_EVENT)?;
+                press.check()?;
+                release.check()?;
+                Ok(())
             }
         }
     }
@@ -333,7 +332,6 @@ mod tests {
         })
     }
 
-    // Each query returns a new position, so the output shows when it happened.
     fn record(events: Vec<Event>) -> (bool, Vec<Action>, usize) {
         let mut events = events.into_iter();
         let mut queries = 0;
@@ -394,7 +392,6 @@ mod tests {
         assert!(stopped);
         assert_eq!((out, left), (vec![Action::Move(1, 0)], 1));
 
-        // The recorder drops the Stop key only if it is the last event.
         let raw = Event::XinputRawKeyPress(key(STOP.into()));
         let (stopped, out, _) = record(vec![motion(), raw, stop()]);
         assert!(stopped);

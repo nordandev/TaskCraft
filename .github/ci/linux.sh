@@ -5,6 +5,11 @@ set -euo pipefail
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 cargo test --release --locked
+XDG_SESSION_TYPE=wayland cargo test --release --locked
+export TASKCRAFT_REC_SAMPLE="$PWD/target/anivers-farm.rec"
+curl -fsSL --retry 3 https://raw.githubusercontent.com/TinyTaskEditor/Tinytask-Macro-Editor/main/fixtures/anivers-farm.rec -o "$TASKCRAFT_REC_SAMPLE"
+echo "f0034ce78c262dbbdd45deb677d08845446b5e26774243dafd52a705fb112026  $TASKCRAFT_REC_SAMPLE" | sha256sum --strict -c -
+cargo test --release --locked tiny_task_external_recording -- --ignored
 cargo build --release --locked
 version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[0].version')
 base="TaskCraft-$version-linux-x86_64"

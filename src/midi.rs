@@ -25,7 +25,6 @@ impl std::fmt::Display for Pad {
 
 #[derive(Default)]
 struct Decoder {
-    // One bit per note or controller on each MIDI channel.
     held: [[u128; 16]; 2],
 }
 
@@ -62,7 +61,6 @@ pub struct Hit {
     when: Instant,
 }
 
-/// Result of a MIDI input scan that ran off the UI thread.
 #[derive(Clone)]
 pub struct Scan {
     id: u64,
@@ -122,8 +120,6 @@ impl Pads {
         self.connection.is_some()
     }
 
-    /// Lists MIDI inputs on a worker thread. Some drivers take seconds to
-    /// answer, so the window never waits for them. Only the latest scan counts.
     pub fn scan(&mut self) -> impl Future<Output = Scan> + Send + use<> {
         self.disconnect();
         self.ports.clear();
@@ -138,7 +134,6 @@ impl Pads {
         }
     }
 
-    /// Applies a finished scan and ignores results that a newer scan replaced.
     pub fn scanned(&mut self, scan: Scan) -> Result<()> {
         if !self.scanning || scan.id != self.scan_id {
             return Ok(());

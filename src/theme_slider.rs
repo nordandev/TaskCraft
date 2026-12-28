@@ -61,7 +61,6 @@ impl Slider {
 
     pub fn step(&mut self, dark: bool, now: Instant) {
         let Some(last) = self.frame else { return };
-        // A critically damped spring keeps its velocity when the target changes.
         let dt = now.saturating_duration_since(last).as_secs_f32();
         let delta = self.position - target(dark);
         let rate = 32.0;
@@ -82,7 +81,6 @@ fn motion_enabled() -> bool {
         SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
     };
     let mut enabled = 0i32;
-    // The system writes a BOOL into the supplied buffer.
     unsafe {
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0) != 0
             && enabled != 0

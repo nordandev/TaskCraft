@@ -13,7 +13,6 @@ if (!$vm -and !($env:GITHUB_ACTIONS -eq 'true' -and $env:NORDAN_RUNNER -eq 'gith
 if ($Interactive -and !$vm) { throw 'Interactive updates require WCTest.' }
 $native = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture
 if ($null -eq $native) {
-    # Windows PowerShell 5.1 can expose RuntimeInformation without OSArchitecture.
     $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
     if ($cpu.AddressWidth -eq 64) {
         $native = switch ($cpu.Architecture) { 9 { 'x64' } 12 { 'arm64' } }
@@ -76,7 +75,6 @@ $tape = '{"version":1,"platform":"windows","duration_ms":50,"events":[[0,{"Butto
 $files = Get-FileHash -LiteralPath $macro,$pads
 $preferences = '{"dark":false,"check_updates":false,"auto_trim":false,"keys":[{"vk":119,"mods":0},{"vk":120,"mods":0},{"vk":121,"mods":0},{"vk":79,"mods":2},{"vk":83,"mods":2},{"vk":27,"mods":0}]}'
 
-# Exercise the packaged executable without requiring an interactive desktop.
 [IO.File]::WriteAllText($settings, $preferences)
 $portable = Start-Process "$new-portable.exe" -ArgumentList '--purge-data' -PassThru -Wait -WindowStyle Hidden
 if ($portable.ExitCode -or (Test-Path $settings)) { throw 'Portable failed to clear test preferences.' }
@@ -86,7 +84,6 @@ foreach ($suffix in '.msi','-setup.exe') {
     Assert-Installed $Previous "$old-portable.exe"
     [IO.File]::WriteAllText($settings, $preferences)
     if ($Interactive) {
-        # The updater restarts the GUI. Only WCTest has an interactive user.
         $folder = New-Item -ItemType Directory -Path "$work\update"
         $env:TC_PACKAGE = "$folder\new$suffix"
         Copy-Item "$new$suffix" $env:TC_PACKAGE
@@ -96,7 +93,6 @@ foreach ($suffix in '.msi','-setup.exe') {
         & .\src\updates\install.ps1
         $app = Wait-TaskCraftWindow
         $deadline = (Get-Date).AddSeconds(90)
-        # The window can appear before Iced starts processing close requests.
         do {
             $app.Refresh()
             if (!$app.HasExited) { [void]$app.CloseMainWindow() }
@@ -111,7 +107,6 @@ foreach ($suffix in '.msi','-setup.exe') {
         if ((Get-FileHash $file.Path).Hash -ne $file.Hash) { throw "Upgrade changed $($file.Path)." }
     }
     if ($Interactive) {
-        # Reproduce the Start shortcut's working directory during removal.
         Start-Process -FilePath $exe -WorkingDirectory $installDir
         $app = Wait-TaskCraftWindow
     }

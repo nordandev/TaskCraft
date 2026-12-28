@@ -58,7 +58,6 @@ impl Widget<Message, Theme, Renderer> for Timeline<'_> {
     }
 
     fn diff(&self, tree: &mut Tree) {
-        // A weak reference keeps the allocation identity unique without retaining the events.
         let cached = tree.state.downcast_mut::<Option<Histogram>>();
         if cached.as_ref().map(|h| h.tape.as_ptr()) != self.tape.map(Arc::as_ptr) {
             *cached = self.tape.map(Histogram::new);
@@ -117,7 +116,6 @@ impl Widget<Message, Theme, Renderer> for Timeline<'_> {
                 },
                 color,
             );
-            // Match the order of the width and spacing additions in Iced's row layout.
             x += width;
             x += GAP;
         }

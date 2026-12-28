@@ -7,7 +7,6 @@ const KWIN: &str = "org.kde.KWin";
 const SCRIPTING: &str = "org.kde.kwin.Scripting";
 const TIMEOUT: Duration = Duration::from_secs(2);
 
-// Only one call can be in flight. KWin stops sending if TaskCraft exits.
 const SCRIPT: &str = r#"
 // Made by Nordan
 let busy = false;
@@ -70,7 +69,6 @@ impl Cursor {
             .bus
             .with_proxy(cursor.owner.as_str(), script, TIMEOUT)
             .method_call("org.kde.kwin.Script", "run", ())?;
-        // Do not record the starting position as activity until a mouse event.
         cursor.point = cursor
             .read(TIMEOUT)?
             .ok_or("KWin did not report the cursor position.")?;
@@ -105,7 +103,6 @@ impl Cursor {
     }
 
     pub fn poll(&mut self, out: &mut Vec<Action>) -> Result<()> {
-        // Replace raw counts with the position after KWin applies acceleration.
         out.retain(|a| !matches!(a, Action::Relative(..) | Action::Absolute(..)));
         let click = out
             .iter()
@@ -136,7 +133,6 @@ fn position([x, y, width, height]: [i32; 4]) -> Result<Action> {
             return Err("Invalid desktop size.".into());
         }
         let pixel = i64::from(value.clamp(0, extent - 1));
-        // KWin rounds the logical position to the nearest pixel.
         let extent = i64::from(extent);
         Ok(((pixel * 65536 + extent / 2) / extent) as u16)
     };

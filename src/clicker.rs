@@ -109,7 +109,6 @@ pub fn run(options: Options, state: &Progress, stop: Shortcut, device: &mut Devi
         state.ready.store(true, Relaxed);
         device.send(down)?;
         thread::sleep((pair_gap / 2).min(Duration::from_millis(12)));
-        // Always release the input before checking for cancellation.
         if let Err(error) = device.send(up) {
             let _ = device.send(up);
             return Err(error);

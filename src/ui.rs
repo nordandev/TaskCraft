@@ -647,7 +647,6 @@ fn theme_slider<'a>(app: &App, editor: &Editor, toolbar: &icons::Toolbar) -> Ele
     .into()
 }
 
-// Extend switch hit areas into the gutters without moving the labels or tracks.
 const SWITCH_INSET: u16 = 6;
 
 fn switch(

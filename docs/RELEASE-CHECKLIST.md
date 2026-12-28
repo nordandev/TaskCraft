@@ -1,6 +1,12 @@
 <!-- Made by Nordan -->
 # TaskCraft release checklist
 
+## 1.2.0
+
+On Windows x64, 63 release tests passed. The external TinyTask recording passed separately. Clippy passed for Windows x64, Windows ARM64 and Linux x86_64. All 63 toolbar masks produced the same pixels as 1.1.1 in both themes. The 11 logo sizes and the Windows ICO matched byte for byte.
+
+The Linux CI job now runs the release tests with the Wayland backend selected as well as X11. It also checks the TinyTask recording on X11. These tests run without a desktop. Check live input separately in ArchTest.
+
 ## 1.1.1
 
 This release adds detached OpenPGP signatures for the Linux AppImage and archive. Use the tag workflow for package checks. Local application tests, VM sessions and hardware checks were skipped for this release.
@@ -108,8 +114,8 @@ All 26 tests passed on Windows and Arch Linux under X11, including the optional 
 Use an elevated PowerShell session in a clean WCTest guest. Copy the repository scripts, the previous release's verified x64 downloads into `previous/` and the candidate's x64 downloads into `dist/`. Keep the original filenames. Run from the repository root.
 
 ```powershell
-./.github/ci/test-windows.ps1 -Architecture x64 -Previous 1.1.0 -Version 1.1.1
-./.github/ci/test-windows.ps1 -Architecture x64 -Previous 1.1.0 -Version 1.1.1 -Interactive
+./.github/ci/test-windows.ps1 -Architecture x64 -Previous 1.1.1 -Version 1.2.0
+./.github/ci/test-windows.ps1 -Architecture x64 -Previous 1.1.1 -Version 1.2.0 -Interactive
 ```
 
 The first run uses silent installers. The second runs the app's update script and waits for the restarted window to close. It then relaunches TaskCraft with the install folder as its working directory, runs uninstall with the window open, and checks that the install folder is removed and the test window closes. Both runs compare the installed executable with Portable and check saved macros, MIDI sets and preferences. Use the versions under test in both commands.

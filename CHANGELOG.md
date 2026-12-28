@@ -1,6 +1,13 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 1.2.0 - 2026-12-28
+
+- TaskCraft saves macros and MIDI sets without keeping a second copy of the full JSON file in memory.
+- Toolbar icons now store only their opacity. TaskCraft applies the same light and dark colors as before.
+- On Wayland, the recorder reads up to eight batches of input per device in each cycle to keep up with fast mouse movement.
+- On X11, playback sends each scroll press and release together before it waits for the server.
+
 ## 1.1.1 - 2026-12-28
 
 You can now [verify the OpenPGP signature](docs/signing.md#verify-a-download) of the Linux AppImage or `.tar.gz` archive before you run or extract it. TaskCraft's features and automatic updates work as in 1.1.0.

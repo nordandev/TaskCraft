@@ -6,7 +6,6 @@ import { basename, dirname, join, resolve } from 'node:path';
 const gitGpg = join(process.env.ProgramFiles ?? 'C:/Program Files', 'Git', 'usr', 'bin', 'gpg.exe');
 const gpg = process.platform === 'win32' && existsSync(gitGpg) ? gitGpg : 'gpg';
 if (gpg === gitGpg) {
-  // Git's keybox daemon needs its DLLs on PATH when started from PowerShell.
   process.env.PATH = dirname(gpg) + ';' + process.env.PATH;
 }
 
@@ -28,7 +27,6 @@ function sign(file) {
     throw new Error('Expected one TaskCraft public key with a full fingerprint.');
   }
 
-  // Git for Windows uses MSYS paths. Pass only a relative filename to GnuPG.
   const cwd = dirname(file);
   const name = './' + basename(file);
   const options = process.env.TASKCRAFT_SIGN_STDIN === '1' ? ['--pinentry-mode', 'loopback', '--passphrase-fd', '0'] : [];

@@ -2,7 +2,6 @@
 use resvg::{tiny_skia, usvg};
 use std::{env, fs, path::PathBuf};
 
-// Average premultiplied samples so thin feather lines survive at small sizes.
 fn render(tree: &usvg::Tree, size: u32) -> tiny_skia::Pixmap {
     let factor = if size <= 96 { 8 } else { 4 };
     let side = size * factor;
@@ -63,21 +62,28 @@ fn main() {
         println!("cargo:rerun-if-changed={path}");
         let svg = usvg::Tree::from_data(&fs::read(path).unwrap(), &Default::default()).unwrap();
         for size in [16, 20, 24, 28, 32, 40, 48] {
-            fs::write(
-                out.join(format!("{name}-{size}.rgba")),
-                rgba(&render(&svg, size)),
-            )
-            .unwrap();
+            let mask: Vec<_> = render(&svg, size)
+                .pixels()
+                .iter()
+                .map(|p| p.alpha())
+                .collect();
+            fs::write(out.join(format!("{name}-{size}.alpha")), mask).unwrap();
         }
     }
+    let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
     let sizes = [16u32, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 128, 256];
-    // ICO directory followed by one PNG per size.
     let mut icon = vec![0, 0, 1, 0, sizes.len() as u8, 0];
     let mut images = Vec::new();
     for size in sizes {
+        if !windows && size > 96 {
+            break;
+        }
         let pixels = render(&tree, size);
         if size <= 96 {
             fs::write(out.join(format!("logo-{size}.rgba")), rgba(&pixels)).unwrap();
+        }
+        if !windows {
+            continue;
         }
         let png = pixels.encode_png().unwrap();
         let offset = 6 + 16 * sizes.len() + images.len();
@@ -86,7 +92,7 @@ fn main() {
         icon.extend((offset as u32).to_le_bytes());
         images.extend(png);
     }
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+    if !windows {
         return;
     }
     println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");

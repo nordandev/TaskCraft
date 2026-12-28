@@ -1,7 +1,6 @@
 // Made by Nordan
 use crate::{Result, tape::Action};
 
-// Linux input-event-codes.h. TaskCraft numbers buttons left, middle, right, back, forward.
 pub const BUTTONS: [u16; 5] = [0x110, 0x112, 0x111, 0x113, 0x114];
 
 #[derive(Default)]
@@ -20,7 +19,7 @@ impl Frame {
 
     pub fn input(&mut self, kind: u16, code: u16, value: i32, out: &mut Vec<Action>) -> Result<()> {
         match (kind, code) {
-            (0, 0) => self.flush(out), // SYN_REPORT ends a pointer sample.
+            (0, 0) => self.flush(out),
             (0, 3) => return Err("Input events were lost. Try recording again.".into()),
             (1, _) if matches!(value, 0 | 1) => {
                 self.flush(out);
@@ -36,7 +35,6 @@ impl Frame {
                     .saturating_add(value)
                     .clamp(i16::MIN.into(), i16::MAX.into());
             }
-            // Ignore the high-resolution copies of REL_HWHEEL and REL_WHEEL.
             (2, 6 | 8) if value != 0 => {
                 self.flush(out);
                 out.push(Action::Scroll(value.clamp(-10, 10) as i16 * 120, code == 6));
