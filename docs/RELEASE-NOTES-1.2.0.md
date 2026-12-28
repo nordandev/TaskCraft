@@ -8,3 +8,7 @@ Saving large macros and MIDI sets uses less memory. TaskCraft writes the recordi
 On Wayland, the recorder can read more mouse movements in each cycle. On X11, playback sends both parts of a scroll action before waiting for a reply. The toolbar icons use less space in the app and look the same in both themes.
 
 For Linux, download the matching `.asc` file and `taskcraft-release-key.asc`. [Verify the signature](https://github.com/nordandev/TaskCraft/blob/1.2.0/docs/signing.md#verify-a-download) before running the AppImage or extracting the `.tar.gz` archive. The TaskCraft key fingerprint is `D791 23A3 EF6F A02F 09EC 92B8 136C 2C2E D6FD B18A`.
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs. We still review [bug reports and pull requests](../README.md#current-support).

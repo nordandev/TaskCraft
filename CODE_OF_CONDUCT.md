@@ -18,3 +18,7 @@ Open the menu on the post or comment and report it to the repository maintainers
 Maintainers may remove comments, lock a conversation or block a participant for serious or repeated violations.
 
 For a security vulnerability in TaskCraft, follow the [security policy](SECURITY.md).
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs. We still review [bug reports and pull requests](README.md#current-support).

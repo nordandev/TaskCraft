@@ -32,3 +32,7 @@ These count as vulnerabilities.
 - Keystrokes that end up anywhere other than memory or the file you save.
 
 A macro that types commands or clicks buttons when you play it is expected behaviour. The README warns about this and says to play only files you trust.
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs. We still review [bug reports and pull requests](README.md#current-support).

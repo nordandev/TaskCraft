@@ -64,3 +64,7 @@ Uninstalling removes preferences. On Windows, Setup and MSI installations also r
 Saved `.taskcraft` macros and `.taskpads` MIDI sets store keystrokes and other actions as plain JSON. They remain on your computer after you uninstall TaskCraft. Stop recording before you type a password and only play files you trust.
 
 Follow [SECURITY.md](SECURITY.md) to report a security issue privately.
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs. We still review [bug reports and pull requests](README.md#current-support).

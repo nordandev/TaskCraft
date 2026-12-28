@@ -18,3 +18,7 @@ See the [installation instructions](https://github.com/nordandev/TaskCraft/blob/
 Open a TinyTask `.rec` file, a simple AutoHotkey `.ahk` script or a text-based Jitbit `.mcr` file with Ctrl+O. Save a copy as `.taskcraft` with Ctrl+S. TaskCraft reads a [subset of macro commands](https://github.com/nordandev/TaskCraft/blob/0.1.0/README.md#importing-macros). Use Windows or X11 for imports with screen coordinates.
 
 Only play macros you trust. Recordings and MIDI sets store keystrokes in plain text.
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs. We still review [bug reports and pull requests](../README.md#current-support).

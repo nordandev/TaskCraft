@@ -26,3 +26,7 @@ To turn off the check, open Settings, set Update checks to Off and click Save. G
 Setup and MSI now install TaskCraft in `Program Files\TaskCraft` for all users. If you installed 0.1.0 or 0.1.1, remove it in Settings > Apps > Installed apps first. You can skip this step if you used the portable EXE.
 
 All accounts share one Start menu shortcut. Each account keeps its own settings. Uninstalling removes preferences and keeps saved macros and MIDI sets.
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs. We still review [bug reports and pull requests](../README.md#current-support).

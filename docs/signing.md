@@ -42,3 +42,7 @@ The Release workflow publishes packages, notices and checksums. It does not crea
 
 3. Check that the script reports success for every file. It selects the key by fingerprint, creates a detached signature and verifies it before saving the adjacent `.asc` file. It refuses to overwrite an existing signature. If a file changes, test it again and sign the new bytes in a clean directory.
 4. After publication approval, attach both signatures and `taskcraft-release-key.asc` to the same release. Download the signatures and verify them against the published files. Leave the original packages and checksum list unchanged.
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs. We still review [bug reports and pull requests](../README.md#current-support).

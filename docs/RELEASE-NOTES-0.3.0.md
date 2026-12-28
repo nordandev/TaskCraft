@@ -24,3 +24,7 @@ Setup and MSI updates ask Windows for administrator permission through User Acco
 To turn automatic updates off, open Settings, turn off Auto-update and click Save. To turn them back on, click Auto-update, Allow and Save.
 
 See the [privacy policy](https://github.com/nordandev/TaskCraft/blob/0.3.0/PRIVACY.md) for the network requests, redirect policy and file handling details.
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs. We still review [bug reports and pull requests](../README.md#current-support).

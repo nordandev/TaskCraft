@@ -27,3 +27,7 @@ Screen reader compatibility is unverified.
 [Report a problem on GitHub](https://github.com/nordandev/TaskCraft/issues/new?template=bug_report.yml). Describe which control you tried to use, what you expected and what happened. If you use assistive software, include its name and version if you know them.
 
 You can describe the problem without sharing a recording. If you include a sample, use test input only. Both `.taskcraft` and `.taskpads` files store keystrokes in plain text.
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs. We still review [bug reports and pull requests](README.md#current-support).

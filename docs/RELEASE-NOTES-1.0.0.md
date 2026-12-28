@@ -28,3 +28,7 @@ Windows gets a separate 64-pixel taskbar icon. On Linux, TaskCraft uses a larger
 If you use 0.3.0 with Auto-update on, open TaskCraft to check for the update. Save your changes so the update can finish. On earlier versions, install 1.0.0 manually.
 
 The version number is now in the upper right corner of Settings.
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs. We still review [bug reports and pull requests](../README.md#current-support).

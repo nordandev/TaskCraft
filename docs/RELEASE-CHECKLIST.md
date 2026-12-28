@@ -129,3 +129,7 @@ The first run uses silent installers. The second runs the app's update script an
 3. After approval, push a plain version tag without a `v` prefix. A suffix such as `-rc1` selects a pre-release. The tag must match the Cargo version and have a matching release notes file. The Release workflow runs CI on the tag and publishes the eight tested packages, notices and checksums only after every job passes.
 4. Download the published files and verify their hashes and GitHub asset digests against the workflow's `release` artifact.
 5. [Sign the verified Linux packages locally](signing.md#sign-a-release). After approval, attach the signatures and public key to the release and verify the downloads.
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs. We still review [bug reports and pull requests](../README.md#current-support).

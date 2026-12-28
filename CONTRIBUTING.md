@@ -1,7 +1,7 @@
 <!-- Made by Nordan -->
 # Contributing to TaskCraft
 
-Send changes as GitHub pull requests. TaskCraft builds for Windows and for Linux under X11 or Wayland. See the [release checklist](docs/RELEASE-CHECKLIST.md) for Windows and Linux packaging instructions.
+If you fix a reported bug, send a pull request on GitHub. TaskCraft builds for Windows and for Linux under X11 or Wayland. See the [release checklist](docs/RELEASE-CHECKLIST.md) for Windows and Linux packaging instructions.
 
 Follow the [code of conduct](CODE_OF_CONDUCT.md). See the [accessibility statement](ACCESSIBILITY.md) for known limitations and how to report a barrier. Report vulnerabilities privately as described in the [security policy](SECURITY.md).
 
@@ -42,3 +42,7 @@ Keep one change per pull request. If the change touches the `.taskcraft` format,
 TaskCraft collects no telemetry. Its only network requests are the startup update check and verified release asset download from GitHub, which users can turn off in Settings > Auto-update > Save. See [PRIVACY.md](PRIVACY.md) for the network, redirect and local storage rules. Document any new files or registry keys in the pull request and remove them on uninstall. Keep user macros and MIDI sets intact.
 
 Do not attach `.taskcraft` files with real typing to issues or pull requests. The file stores every keystroke in plain JSON. Record a short sample with test text instead. MIDI mappings also store keystrokes as plain text, so share them only with test keys.
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs. We still review [bug reports and pull requests](README.md#current-support).

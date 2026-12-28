@@ -17,8 +17,8 @@
 </p>
 
 <p align="center">
-  <a href="https://windowcraft.dev"><b>windowcraft.dev</b></a> ·
-  <a href="https://github.com/nordandev/WindowCraft">WindowCraft on GitHub</a> ·
+  <a href="https://windowcraft.dev/taskcraft/"><b>TaskCraft website</b></a> ·
+  <a href="https://windowcraft.dev/docs/taskcraft/">User guides</a> ·
   <a href="#installation">Install</a> ·
   <a href="#auto-clicker">Auto clicker</a> ·
   <a href="#importing-macros">Import</a> ·
@@ -26,7 +26,8 @@
   <a href="#midi-pads">MIDI pads</a> ·
   <a href="#platforms">Platforms</a> ·
   <a href="#privacy">Privacy</a> ·
-  <a href="#license">License</a>
+  <a href="#license">License</a> ·
+  <a href="#current-support">Support</a>
 </p>
 
 <p align="center">
@@ -195,3 +196,11 @@ Both `.taskcraft` and `.taskpads` files store keystrokes in plain JSON. Avoid ty
 ## License
 
 [MIT](LICENSE)
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs.
+
+We still review [bug reports](https://github.com/nordandev/TaskCraft/issues/new?template=bug_report.yml) and [pull requests](https://github.com/nordandev/TaskCraft/pulls). If you submit a fix, tell us how you tested it.
+
+[Report security issues privately](SECURITY.md#reporting-a-vulnerability).

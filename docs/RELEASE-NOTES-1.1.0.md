@@ -30,3 +30,7 @@ On X11, consecutive pointer moves in one read share a single position check and 
 ## Updating
 
 If you use 0.3.0 or 1.0.0 with Auto-update on, open TaskCraft to check for the update. Save your changes so the update can finish. On earlier versions, install 1.1.0 manually.
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs. We still review [bug reports and pull requests](../README.md#current-support).

@@ -95,3 +95,7 @@ TaskCraft records mouse movements, clicks, scrolling and keystrokes on Windows, 
 - Run a portable copy or install TaskCraft for your account.
 
 See the [0.1.0 release notes](docs/RELEASE-NOTES-0.1.0.md) for details.
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs. We still review [bug reports and pull requests](README.md#current-support).

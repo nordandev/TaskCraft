@@ -18,3 +18,7 @@ Both Windows installers add TaskCraft to Start for your account. Uninstalling re
 See the [installation instructions](https://github.com/nordandev/TaskCraft/blob/0.1.1/README.md#installation) for Linux dependencies and input permissions. On Wayland, the active app can also receive your Play and Stop shortcuts.
 
 Tested on Windows 11 x64 build 26300 and Arch Linux with X11 and Hyprland. The ARM64 packages were checked without running them on ARM64 hardware. A physical MIDI controller was not tested.
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs. We still review [bug reports and pull requests](../README.md#current-support).

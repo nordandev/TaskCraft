@@ -26,3 +26,7 @@ Reset defaults keeps your choice for update checks. If TaskCraft cannot read you
 TaskCraft checks that macro, pad set and settings files are regular files within their size limits before reading them. AutoHotkey imports reject oversized repeats before expanding them and avoid a duplicate Shift press for shifted punctuation.
 
 On Windows, an unreadable user profile no longer stops the uninstaller from clearing preferences in other profiles.
+
+## Current support
+
+We no longer add features to TaskCraft. Updates address only security issues and reported bugs. We still review [bug reports and pull requests](../README.md#current-support).
