@@ -5,7 +5,7 @@
 
 On Windows x64, 63 release tests passed. The external TinyTask recording passed separately. Clippy passed for Windows x64, Windows ARM64 and Linux x86_64. All 63 toolbar masks produced the same pixels as 1.1.1 in both themes. The 11 logo sizes and the Windows ICO matched byte for byte.
 
-The Linux CI job now runs the release tests with the Wayland backend selected as well as X11. It also checks the TinyTask recording on X11. These tests run without a desktop. Check live input separately in ArchTest.
+On Arch Linux in ArchTest, 68 release tests passed under X11 (Xvfb) and 68 under Hyprland (Wayland). The external TinyTask recording passed separately on X11. The package update test runs in CI with both Linux downloads.
 
 ## 1.1.1
 

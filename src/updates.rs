@@ -12,9 +12,8 @@ mod platform;
 const API: &str = "https://api.github.com/repos/nordandev/TaskCraft/releases";
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Status {
-    #[default]
     Off,
     Checking,
     Current,
