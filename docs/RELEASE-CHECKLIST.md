@@ -1,6 +1,10 @@
 <!-- Made by Nordan -->
 # TaskCraft release checklist
 
+## 1.1.1
+
+This release adds detached OpenPGP signatures for the Linux AppImage and archive. Use the tag workflow for package checks. Local application tests, VM sessions and hardware checks were skipped for this release.
+
 ## 1.1.0
 
 On Windows x64, all 63 tests passed in debug and release builds, including the TinyTask import fixture. Clippy passed for Windows x64, Windows ARM64 and Linux x86_64.
@@ -104,8 +108,8 @@ All 26 tests passed on Windows and Arch Linux under X11, including the optional 
 Use an elevated PowerShell session in a clean WCTest guest. Copy the repository scripts, the previous release's verified x64 downloads into `previous/` and the candidate's x64 downloads into `dist/`. Keep the original filenames. Run from the repository root.
 
 ```powershell
-./.github/ci/test-windows.ps1 -Architecture x64 -Previous 1.0.0 -Version 1.1.0
-./.github/ci/test-windows.ps1 -Architecture x64 -Previous 1.0.0 -Version 1.1.0 -Interactive
+./.github/ci/test-windows.ps1 -Architecture x64 -Previous 1.1.0 -Version 1.1.1
+./.github/ci/test-windows.ps1 -Architecture x64 -Previous 1.1.0 -Version 1.1.1 -Interactive
 ```
 
 The first run uses silent installers. The second runs the app's update script and waits for the restarted window to close. It then relaunches TaskCraft with the install folder as its working directory, runs uninstall with the window open, and checks that the install folder is removed and the test window closes. Both runs compare the installed executable with Portable and check saved macros, MIDI sets and preferences. Use the versions under test in both commands.
@@ -116,3 +120,4 @@ The first run uses silent installers. The second runs the app's update script an
 2. Run the interactive checks in WCTest and ArchTest. Include global shortcuts, AltGr, recording and playback in other apps, the update prompt and restart, and UI responsiveness. Cover X11, Wayland and Hyprland. Test physical MIDI input on hardware or with device passthrough.
 3. After approval, push a plain version tag without a `v` prefix. A suffix such as `-rc1` selects a pre-release. The tag must match the Cargo version and have a matching release notes file. The Release workflow runs CI on the tag and publishes the eight tested packages, notices and checksums only after every job passes.
 4. Download the published files and verify their hashes and GitHub asset digests against the workflow's `release` artifact.
+5. [Sign the verified Linux packages locally](signing.md#sign-a-release). After approval, attach the signatures and public key to the release and verify the downloads.

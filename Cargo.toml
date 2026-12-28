@@ -1,7 +1,7 @@
 # Made by Nordan
 [package]
 name = "taskcraft"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 authors = ["Nordan"]
 license = "MIT"

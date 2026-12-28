@@ -1,6 +1,10 @@
 <!-- Made by Nordan -->
 # Changelog
 
+## 1.1.1 - 2026-12-28
+
+You can now [verify the OpenPGP signature](docs/signing.md#verify-a-download) of the Linux AppImage or `.tar.gz` archive before you run or extract it. TaskCraft's features and automatic updates work as in 1.1.0.
+
 ## 1.1.0 - 2026-12-25
 
 - Recording, playback, Auto clicker and MIDI pad sessions update the window as soon as they finish.
