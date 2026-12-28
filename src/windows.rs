@@ -238,6 +238,22 @@ pub struct Device {
     screen: [i32; 4],
 }
 
+fn stop_recording(events: &mut Vec<Action>, shortcut: Shortcut, notified: bool) -> bool {
+    let pressed = |a: &Action| matches!(a, Action::Key(vk, _, true) if *vk == shortcut.vk);
+    let index = if shortcut.mods == 0 {
+        events.iter().position(pressed)
+    } else if notified {
+        events.iter().rposition(pressed)
+    } else {
+        None
+    };
+    if let Some(i) = index {
+        events.truncate(i);
+        return true;
+    }
+    notified
+}
+
 impl Device {
     pub fn stop_code(&self) -> u8 {
         self.stop.vk
@@ -316,13 +332,7 @@ impl Device {
         }
         if self.hooks.iter().any(|hook| !hook.is_null()) {
             std::mem::swap(out, &mut *queue());
-            if stop
-                && let Some(i) = out
-                    .iter()
-                    .rposition(|a| matches!(a, Action::Key(vk, _, true) if *vk == self.stop.vk))
-            {
-                out.truncate(i);
-            }
+            stop = stop_recording(out, self.stop, stop);
         }
         Ok(stop)
     }
@@ -424,6 +434,30 @@ impl Drop for Device {
             queue().clear();
         }
     }
+}
+
+#[test]
+fn quick_stop_does_not_enter_the_recording_before_the_hotkey_message() {
+    let stop = Shortcut { vk: 121, mods: 0 };
+    let letter = Action::Key(65, false, false);
+    let down = Action::Key(121, false, true);
+    let up = Action::Key(121, false, false);
+    for notified in [false, true] {
+        let mut events = vec![letter, down, up];
+        assert!(stop_recording(&mut events, stop, notified));
+        assert_eq!(events, [letter]);
+    }
+    let modified = Shortcut {
+        mods: crate::settings::CTRL,
+        ..stop
+    };
+    let mut events = vec![down, up];
+    assert!(!stop_recording(&mut events, modified, false));
+    assert_eq!(events, [down, up]);
+    events.push(down);
+    assert!(stop_recording(&mut events, modified, true));
+    assert_eq!(events, [down, up]);
+    assert!(stop_recording(&mut Vec::new(), stop, true));
 }
 
 #[test]

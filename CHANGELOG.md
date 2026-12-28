@@ -3,6 +3,7 @@
 
 ## 1.2.0 - 2026-12-28
 
+- On Windows, tapping F10 quickly to stop recording no longer leaves the Stop key in the macro and blocks playback.
 - TaskCraft saves macros and MIDI sets without keeping a second copy of the full JSON file in memory.
 - Toolbar icons now store only their opacity. TaskCraft applies the same light and dark colors as before.
 - On Wayland, the recorder reads up to eight batches of input per device in each cycle to keep up with fast mouse movement.

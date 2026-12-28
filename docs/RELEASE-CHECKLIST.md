@@ -3,9 +3,11 @@
 
 ## 1.2.0
 
-On Windows x64, 63 release tests passed. The external TinyTask recording passed separately. Clippy passed for Windows x64, Windows ARM64 and Linux x86_64. All 63 toolbar masks produced the same pixels as 1.1.1 in both themes. The 11 logo sizes and the Windows ICO matched byte for byte.
+On Windows x64, 64 tests passed in debug and release builds. The external TinyTask recording passed separately in the release build. Clippy passed for Windows x64, Windows ARM64 and Linux x86_64. All 63 toolbar masks produced the same pixels as 1.1.1 in both themes. The 11 logo sizes and the Windows ICO matched byte for byte.
 
-On Arch Linux in ArchTest, 68 release tests passed under X11 (Xvfb) and 68 under Hyprland (Wayland). The external TinyTask recording passed separately on X11. The package update test runs in CI with both Linux downloads.
+On Windows 11 in WCTest, a quick tap of F10 initially left both Stop events in the recording. After the fix, F8 recorded ten keyboard events for `q7ą` including AltGr. F10 stopped recording and F9 replayed the same text in a new Run dialog.
+
+On Arch Linux in ArchTest, 68 release tests passed under X11 (Xvfb) and 68 under Hyprland (Wayland). The external TinyTask recording passed separately on X11. X11 replayed six scroll steps in each of four directions. On Hyprland, playback reproduced 540 axis events from a virtual mouse in order. Auto clicker sent five key presses in both sessions. The package update test runs in CI with both Linux downloads.
 
 ## 1.1.1
 

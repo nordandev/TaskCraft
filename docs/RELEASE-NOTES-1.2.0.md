@@ -1,6 +1,8 @@
 <!-- Made by Nordan -->
 # TaskCraft 1.2.0
 
+On Windows, a quick tap of F10 could leave the Stop key in a recording and prevent playback. TaskCraft now stops at the key press even if Windows reports the shortcut later.
+
 Saving large macros and MIDI sets uses less memory. TaskCraft writes the recording to a temporary file in small batches and replaces the previous file only after the save succeeds. Your existing `.taskcraft` and `.taskpads` files work as before.
 
 On Wayland, the recorder can read more mouse movements in each cycle. On X11, playback sends both parts of a scroll action before waiting for a reply. The toolbar icons use less space in the app and look the same in both themes.
